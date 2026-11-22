@@ -4,7 +4,6 @@ import importlib
 import json
 from pathlib import Path
 import sys
-import tomllib
 
 import numpy as np
 import pytest
@@ -97,6 +96,7 @@ def test_standalone_evaluate_plain_arch_and_float64_guard(tmp_path, capsys):
             "--seeds", "1",
             "--starts", "1",
             "--sampling_steps", "1",
+            "--no_t_min",
             "--device", "cpu",
             "--out", str(out_dir),
         ])
@@ -105,9 +105,10 @@ def test_standalone_evaluate_plain_arch_and_float64_guard(tmp_path, capsys):
         torch.set_default_dtype(prev)
 
     metrics = json.loads((out_dir / "metrics.json").read_text(encoding="utf-8"))
-    assert metrics["steps"] == 2 and "v0_verdict" in metrics
+    assert metrics["steps"] == 2 and "v0_verdict" in metrics and "kinematics" in metrics
 
-    # Training checkpoint with v0 attention triggers check_attention_version warning in evaluation.load_model
+    # Training checkpoint with v0 attention resolves natively in v0 mode without warning (#101),
+    # while an unknown attention_version warns once and falls back to v1.
     equi = make_model(n_types=2, k=2, stride_fs=5.0, arch="equi", lmax=1, channels=8, heads=2, n_rbf=8, cutoff=4.5,
                       n_spatial=1, n_fusion=1, head="regression", n_ff_types=2).float().eval()
     v0_train_pt = tmp_path / "v0_train.pt"
@@ -125,9 +126,18 @@ def test_standalone_evaluate_plain_arch_and_float64_guard(tmp_path, capsys):
         "model": equi.state_dict(),
     }, v0_train_pt)
     capsys.readouterr()
-    evaluation.load_model(None, str(v0_train_pt), torch.device("cpu"), split="val")
+    loaded_v0, _, _, _ = evaluation.load_model(None, str(v0_train_pt), torch.device("cpu"), split="val")
+    assert loaded_v0.attention_version == "v0" and loaded_v0.n_ff_types == 2
+    assert capsys.readouterr().err == ""
+
+    v99_train_pt = tmp_path / "v99_train.pt"
+    torch.save({
+        **torch.load(v0_train_pt, map_location="cpu", weights_only=False),
+        "attention_version": "v99",
+    }, v99_train_pt)
+    loaded_v99, _, _, _ = evaluation.load_model(None, str(v99_train_pt), torch.device("cpu"), split="val")
     err_out = capsys.readouterr().err
-    assert "attention_version='v0'" in err_out
+    assert loaded_v99.attention_version == "v1" and "v99" in err_out
 
 
 def test_train_resolves_auto_ff_types_and_validates_horizon_early(tmp_path, monkeypatch):
@@ -212,6 +222,11 @@ def test_configs_horizons_lazy_h5py_and_pyproject_packages(monkeypatch):
             sys.modules["equitraj.adapters"] = saved_ad
 
     # 4. pyproject.toml packages both equitraj* and lab*
-    pyproj = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    try:
+        import tomllib
+        pyproj = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    except ModuleNotFoundError:  # Python 3.10
+        from setuptools.config.pyprojecttoml import load_file
+        pyproj = load_file(ROOT / "pyproject.toml")
     includes = pyproj["tool"]["setuptools"]["packages"]["find"]["include"]
     assert "lab" in includes and "lab.*" in includes

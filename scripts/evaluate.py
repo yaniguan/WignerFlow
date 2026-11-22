@@ -141,7 +141,7 @@ def main(argv=None):
          "head": "forcefield+verlet" if is_ff else model.head_type, "target": "-" if is_ff else model.target,
          "stride_fs": dt, "steps": args.steps, "n_rollouts": n_roll,
          "seeds_per_start": seeds, "thermostat_tau_fs": args.thermostat_tau_fs, "T_ground_truth_K": t_gt,
-         "command": [os.path.basename(sys.executable), *sys.argv]}
+         "command": [os.path.basename(sys.executable), *(sys.argv if argv is None else ["scripts/evaluate.py", *argv])]}
 
     # ---- stability ----
     steps_before = np.where(ok, args.steps, crash)
@@ -373,9 +373,11 @@ def main(argv=None):
     }
 
     # ---- speed ----
-    m["speed"] = {"wall_s": out["wall_s"], "s_per_step_batch": out["wall_s"] / out["steps_done"],
-                  "ns_per_day_per_rollout": out["steps_done"] * dt * 1e-6 / out["wall_s"] * 86400,
-                  "ns_per_day_all_rollouts": n_roll * out["steps_done"] * dt * 1e-6 / out["wall_s"] * 86400,
+    wall_s = max(float(out["wall_s"]), 1e-9)
+    steps_done = max(int(out["steps_done"]), 1)
+    m["speed"] = {"wall_s": out["wall_s"], "s_per_step_batch": out["wall_s"] / steps_done,
+                  "ns_per_day_per_rollout": out["steps_done"] * dt * 1e-6 / wall_s * 86400,
+                  "ns_per_day_all_rollouts": n_roll * out["steps_done"] * dt * 1e-6 / wall_s * 86400,
                   "device": torch.cuda.get_device_name(0) if device.type == "cuda" else str(device)}
 
     # ---- v0 verdict ----
