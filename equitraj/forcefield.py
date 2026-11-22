@@ -17,8 +17,7 @@ import torch
 import torch.nn as nn
 
 from equitraj.layers import MLP
-from equitraj.model import EquiTraj, build_graph, remove_com
-from equitraj.rollout import max_bond_deviation, min_pair_distance, temperature
+from equitraj.model import EquiTraj, build_graph
 from equitraj.units import AMU_A2_PER_FS2_TO_KJ_PER_MOL
 
 
@@ -59,7 +58,8 @@ class EquiFF(nn.Module):
 
 
 def verlet_rollout(model, pos, vel, types, box, masses, n_steps, substeps, dt_fs, save_every=1, min_dist=0.5, t_max=None,
-                   t_min=None, bonds=None, bond_r0=None, max_bond_dev=0.5, check_every=10, n_constraints=0):
+                   t_min=None, bonds=None, bond_r0=None, max_bond_dev=0.5, check_every=10, n_constraints=0,
+                   excluded_pairs=None, history=20):
     """Velocity Verlet with the learned forces. One output step = `substeps` Verlet steps of dt_fs (= one stride).
 
     pos, vel: (B, N, 3) the current frame (not a context window). Returns the same dict as rollout.rollout so that
@@ -79,9 +79,12 @@ def verlet_rollout(model, pos, vel, types, box, masses, n_steps, substeps, dt_fs
     def acc(xx):
         return model.forces(xx.to(dtype), types, None if box is None else box.to(dtype)).double() * inv_m[None, :, None]
 
-    monitor = StabilityMonitor(types, masses.float(), box=box, min_dist=min_dist, t_max=t_max, t_min=t_min,
-                               bonds=bonds, bond_r0=bond_r0, max_bond_dev=max_bond_dev,
-                               stride_fs=substeps * dt_fs, n_constraints=n_constraints)
+    monitor = StabilityMonitor(
+        types, masses.float(), box=box, min_dist=min_dist, t_max=t_max, t_min=t_min,
+        bonds=bonds, bond_r0=bond_r0, max_bond_dev=max_bond_dev, history=history,
+        stride_fs=float(substeps) * float(dt_fs), n_constraints=n_constraints,
+        excluded_pairs=excluded_pairs,
+    )
     crash = torch.full((b,), -1, dtype=torch.long, device=device)
     saved_x, saved_v = [], []
     a = acc(x)
