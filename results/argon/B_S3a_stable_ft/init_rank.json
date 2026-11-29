@@ -1,0 +1,92 @@
+{
+  "protocol": {
+    "config": "results/argon/B_S3a_stable_ft/config.yaml",
+    "run_dir": null,
+    "snapshots": [
+      "results/argon/B_S3a_seed1/snapshots/best_step10000.pt",
+      "results/argon/B_S3a_smooth_seed1/snapshots/step014000.pt",
+      "results/argon/B_S3a_smooth_seed1/snapshots/step018000.pt"
+    ],
+    "top": 3,
+    "starts": 8,
+    "steps": 2000,
+    "sampling_steps": 10,
+    "device": "cuda",
+    "out": "results/argon/B_S3a_stable_ft/init_rank.json"
+  },
+  "t_ref_K": 94.9201265344639,
+  "ranking": [
+    {
+      "val_crash_frac": 0.0,
+      "val_steps_before_crash": 2000.0,
+      "val_rollout_wall_s": 506.0748896598816,
+      "val_t_min_K": 31.640042178154633,
+      "val_crash_nan": 0.0,
+      "val_crash_overlap": 0.0,
+      "val_crash_temperature": 0.0,
+      "val_crash_frozen": 0.0,
+      "val_crash_bond": 0.0,
+      "val_min_pair_dist": 2.98345482099024,
+      "val_abs_T_drift_K_per_ns": 122.61216845376143,
+      "val_T_end": 110.69242162625353,
+      "val_T_rel_err": 0.1400107817336855,
+      "val_rdf_l1": 0.135555029687051,
+      "snapshot": "results/argon/B_S3a_smooth_seed1/snapshots/step018000.pt",
+      "source_step": 18000,
+      "wall_s": 509.74405336380005,
+      "stability_score": [
+        0.0,
+        0.0,
+        -2000.0,
+        0.2755658114207365
+      ]
+    },
+    {
+      "val_crash_frac": 0.0,
+      "val_steps_before_crash": 2000.0,
+      "val_rollout_wall_s": 500.5048871040344,
+      "val_t_min_K": 31.640042178154633,
+      "val_crash_nan": 0.0,
+      "val_crash_overlap": 0.0,
+      "val_crash_temperature": 0.0,
+      "val_crash_frozen": 0.0,
+      "val_crash_bond": 0.0,
+      "val_min_pair_dist": 3.0998926860419567,
+      "val_abs_T_drift_K_per_ns": 264.31702173037326,
+      "val_T_end": 64.7991935214776,
+      "val_T_rel_err": 0.3063005275881482,
+      "val_rdf_l1": 0.3235475007415648,
+      "snapshot": "results/argon/B_S3a_smooth_seed1/snapshots/step014000.pt",
+      "source_step": 14000,
+      "wall_s": 505.34118938446045,
+      "stability_score": [
+        0.0,
+        0.0,
+        -2000.0,
+        0.629848028329713
+      ]
+    },
+    {
+      "val_crash_frac": 1.0,
+      "val_steps_before_crash": 328.75,
+      "val_rollout_wall_s": 89.48818397521973,
+      "val_t_min_K": 31.640042178154633,
+      "val_crash_nan": 0.0,
+      "val_crash_overlap": 0.0,
+      "val_crash_temperature": 0.0,
+      "val_crash_frozen": 8.0,
+      "val_crash_bond": 0.0,
+      "val_min_pair_dist": 3.159188544080032,
+      "snapshot": "results/argon/B_S3a_seed1/snapshots/best_step10000.pt",
+      "source_step": 10000,
+      "wall_s": 89.58370971679688,
+      "stability_score": [
+        1.0,
+        1.0,
+        -328.75,
+        11.0
+      ]
+    }
+  ],
+  "chosen": "results/argon/B_S3a_smooth_seed1/snapshots/step018000.pt"
+}

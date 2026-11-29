@@ -1,0 +1,129 @@
+{
+  "run": "results/edge/bf16_student_test",
+  "checkpoint": "argon_student_1step.pt",
+  "checkpoint_sha256": "027467768fdda98773db7d9d470ef73e7cbfc209145aadb3aa121d1cf88894eb",
+  "attention_version": "v0",
+  "data_dir": "data/argon",
+  "split": "test",
+  "train_step": 10000,
+  "head": "flow",
+  "target": "residual",
+  "stride_fs": 50.0,
+  "steps": 10000,
+  "sampling_steps": 1,
+  "requested_precision": "bf16",
+  "effective_precision": "bf16",
+  "n_rollouts": 15,
+  "seeds_per_start": 5,
+  "thermostat_tau_fs": 0.0,
+  "T_ground_truth_K": 94.90594155226377,
+  "command": [
+    "python",
+    "scripts/evaluate.py",
+    "--ckpt",
+    "argon_student_1step.pt",
+    "--data_dir",
+    "data/argon",
+    "--sampling_steps",
+    "1",
+    "--precision",
+    "bf16",
+    "--steps",
+    "10000",
+    "--seeds",
+    "5",
+    "--starts",
+    "3",
+    "--split",
+    "test",
+    "--device",
+    "cuda"
+  ],
+  "stability": {
+    "crashed": 15,
+    "crash_reasons": {
+      "nan": 0,
+      "overlap": 0,
+      "temperature": 15,
+      "frozen": 0,
+      "bond": 0
+    },
+    "crash_reason_per_rollout": [
+      "temperature",
+      "temperature",
+      "temperature",
+      "temperature",
+      "temperature",
+      "temperature",
+      "temperature",
+      "temperature",
+      "temperature",
+      "temperature",
+      "temperature",
+      "temperature",
+      "temperature",
+      "temperature",
+      "temperature"
+    ],
+    "t_min_K": 31.63531385075459,
+    "t_max_K": 284.7178246567913,
+    "steps_before_crash": [
+      380,
+      360,
+      380,
+      340,
+      310,
+      410,
+      360,
+      370,
+      320,
+      400,
+      170,
+      190,
+      190,
+      170,
+      180
+    ],
+    "median_steps_before_crash": 340.0
+  },
+  "data_config": {
+    "constraint_tol": 1e-08,
+    "dt_fs": 5.0,
+    "equil_ps": 200,
+    "force_every": 10,
+    "friction_per_ps": 1.0,
+    "n_traj": 10,
+    "out_dir": "data/argon",
+    "platform": "CPU",
+    "precision": "mixed",
+    "production_ps": 500,
+    "save_every": 1,
+    "seed0": 1000,
+    "split": {
+      "test": [
+        8,
+        9
+      ],
+      "train": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "val": [
+        7
+      ]
+    },
+    "system": "argon",
+    "temperature_K": 94.4
+  },
+  "short_range_rmsd_A": {
+    "step_1": 0.007064883131533861,
+    "step_10": 0.08239184319972992,
+    "step_20": 0.22194255888462067
+  },
+  "note": "every rollout crashed; structural and dynamical metrics skipped"
+}

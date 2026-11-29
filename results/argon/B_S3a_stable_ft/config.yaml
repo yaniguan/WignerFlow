@@ -1,0 +1,75 @@
+data_dir: data/argon
+eval:
+  eval_at_start: true
+  every: 2000
+  rollout_starts: 8
+  rollout_starts_select: 8
+  rollout_steps: 1000
+  rollout_steps_select: 2000
+  sampling_steps: 10
+  val_batches: 20
+k: 3
+model:
+  attention_version: v1
+  channels: 64
+  cutoff: 6.0
+  head: flow
+  heads: 8
+  lmax: 2
+  n_denoiser: 2
+  n_fusion: 2
+  n_rbf: 32
+  n_spatial: 2
+  parity: true
+  repulsion_prior:
+    damp_velocity: 0.0
+    enabled: true
+    n_iter: 2
+    percentile: 0.1
+    rmin_scale: 0.95
+    strength: 0.5
+    width: 0.1
+  target: residual
+  use_velocity: true
+name: B_S3a_stable_ft
+out_dir: results/argon/B_S3a_stable_ft
+seed: 1
+stride_steps: 10
+train:
+  backprop: truncated
+  batch_size: 8
+  ckpt_minutes: 10
+  grad_clip: 0.5
+  init_from: results/argon/B_S3a_smooth_seed1/snapshots/step018000.pt
+  loss_spike_factor: 5.0
+  lr: 0.0001
+  matmul_precision: high
+  micro_batch_min_m: 4
+  micro_batch_size: 4
+  noise_schedule:
+  - - 0
+    - 0.02
+  - - 16000
+    - 0.005
+  overlap_penalty:
+    rmin_scale: 1.0
+    weight: 0.1
+  rewarmup_steps: 1000
+  start_every: 1
+  steps: 16000
+  unroll:
+  - - 0
+    - 2
+  - - 3000
+    - 3
+  - - 8000
+    - 4
+  unroll_loss_weights:
+  - 1.0
+  - 1.0
+  - 1.0
+  - 1.0
+  unroll_sampling_steps: 2
+  verlet_skin: 1.0
+  warmup: 300
+  workers: 4

@@ -69,3 +69,51 @@ settling at 0.4–0.8 (3–6× the m=2 level). The session ended at step ~22400.
 - **Resume an existing fine-tune:** keep `FT_NAME` unchanged (default `'train_stable_ft'`) and leave `INIT_SNAPSHOT = 'auto'`. When `<FT_NAME>/B_S3a_stable_ft_runtime.yaml` already exists, the notebook keeps its saved `init_from` path and continues from `<FT_NAME>/ckpt.pt`.
 - **Start a new fine-tune from another snapshot:** change `FT_NAME` to a new folder name (for example `'train_stable_ft_s16k'`) and set `INIT_SNAPSHOT` to the file name in `train/snapshots/` (for example `'step016000.pt'`). If `FT_NAME` already has a runtime config with a different `init_from`, the notebook prints a warning that `INIT_SNAPSHOT` was ignored.
 - **Two meanings of "step 8000":** `train/snapshots/step008000.pt` is step 8000 of the original `argon_full_oct29/train` run (used as `init_from`), whereas step 8000 inside `<FT_NAME>` is where the fine-tune curriculum switches from `m = 3` to `m = 4`.
+
+## Measured Hoffman2 GPU evaluation (`results/argon/B_S3a_stable_ft/`)
+
+Validation selection (`split="val"`) and held-out test reporting (`split="test"`, run once on the selected `best_stable.pt`) are kept strictly separate.
+
+### 1. Snapshot ranking & validation selection (`val` split only)
+
+`scripts/rank_snapshots.py` (`8 starts × 2000 steps`, `t_min = T_ref / 3 = 31.64 K`, repulsion prior `0.95 r_min`) ranked the pre-`m=4` candidate snapshots on Hoffman2 `NVIDIA L40S` ([`results/argon/B_S3a_stable_ft/init_rank.json`](../results/argon/B_S3a_stable_ft/init_rank.json)):
+
+| Candidate snapshot | Source step | Val crash frac | Steps survived | Val `T_end` (K) | Val `|T - T_ref|/T_ref` | Val RDF L1 | `stability_score` |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `B_S3a_smooth_seed1/snapshots/step018000.pt` (**chosen**) | 18000 | **0.00** | **2000.0** | 110.69 | 0.140 | **0.136** | `[0.0, 0.0, -2000.0, 0.276]` |
+| `B_S3a_smooth_seed1/snapshots/step014000.pt` | 14000 | 0.00 | 2000.0 | 64.80 | 0.306 | 0.324 | `[0.0, 0.0, -2000.0, 0.630]` |
+| `B_S3a_seed1/snapshots/best_step10000.pt` | 10000 | 1.00 (`8/8` frozen) | 328.8 | — | — | — | `[1.0, 1.0, -328.75, 11.0]` |
+
+Fine-tuning with `configs/argon/B_S3a_stable_ft.yaml` (`attention_version="v1"`, `init_from = B_S3a_smooth_seed1/snapshots/step018000.pt`, SHA-256 `35661f9a7752bf04eb930b8e39347f47273fa07443314dfdcedaf9961eac5e09`) ran through step `7350` (`m = 2 -> 3` with `0` skipped updates; [`results/argon/B_S3a_stable_ft/log.jsonl`](../results/argon/B_S3a_stable_ft/log.jsonl)):
+
+| FT step | `m` | `sel_val` crash frac (`8 × 2000`) | `sel_val` steps | `val` `T_end` (K) | `val` RDF L1 | `selection_score` |
+|---:|---:|---:|---:|---:|---:|---|
+| **0** (`best_stable.pt`) | 2 | **0.00** | **2000.0** | **112.90** | **0.141** | **`[0.0, 0.0, -2000.0, 0.408]`** |
+| 2000 | 2 | 0.00 | 2000.0 | 228.33 | 0.651 | `[0.0, 0.0, -2000.0, 2.182]` |
+| 4000 | 3 | 1.00 (`8/8` frozen) | 1060.0 | 33.67 | 0.539 | `[1.0, 1.0, -1060.0, 11.0]` |
+| 6000 | 3 | 0.00 | 2000.0 | 135.94 | 0.211 | `[0.0, 0.0, -2000.0, 0.886]` |
+
+Step-0 evaluation preserved the best validation snapshot (`best_stable_step = 0`, `best_stable.pt` SHA-256 `096fbda2ed63302093e6cfb8397bbfb016bd066c5fdbef1f5f1c88fcbd3f6989`, exported with `attention_version="v1"` as `argon_flow_v1_stable_ft_release.pt`, `7.9 MB`, SHA-256 `7a27302d92ea8dfa189504fed02bda218947ecea3170c1b0bbb8b153cc88d6d7`; [`results/argon/B_S3a_stable_ft/provenance.json`](../results/argon/B_S3a_stable_ft/provenance.json)).
+
+### 2. Full `15 × 10⁴` held-out test rollout (`test` split)
+
+Evaluated once on `test` (`3 starts × 5 seeds × 10,000 steps = 15 × 10⁴ steps = 0.5 ns/rollout`, `T_gt = 94.91 K`, [`results/argon/B_S3a_stable_ft/eval/metrics.json`](../results/argon/B_S3a_stable_ft/eval/metrics.json)) alongside the released `v0` checkpoint ([`results/argon/B_S3a_seed1/eval_step10000_gpu_energy/metrics.json`](../results/argon/B_S3a_seed1/eval_step10000_gpu_energy/metrics.json)):
+
+| Checkpoint (`15 × 10⁴` test) | Attention | Survived | `T` (2nd half, K) | RDF peak pos err (Å) | RDF peak height err | VACF 1st zero err | `D` err | `H = U_ref + K` drift (kJ/mol/ns/dof) | `all_pass` |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `argon_flow_v0.pt` (`B_S3a_seed1` s10k) | `v0` | **15 / 15** | 89.36 (−5.8%) | 0.027 | 0.6% | 0.5% | 9.9% | −0.0298 | False (`T`) |
+| `best_stable.pt` (`B_S3a_stable_ft`) | `v1` | **15 / 15** | 110.48 (+16.4%) | 0.005 | 4.5% | 1.9% | 22.3% | +0.0909 | False (`T`, `D`) |
+
+### 3. Paired `8 starts × 3 seeds × 1000 steps` `v0` vs `v1` comparison
+
+Per [`results/argon/B_S3a_stable_ft/eval_multiseed/v0_vs_v1.json`](../results/argon/B_S3a_stable_ft/eval_multiseed/v0_vs_v1.json) and [`metrics.md`](../results/argon/B_S3a_stable_ft/eval_multiseed/metrics.md):
+
+| Metric | `argon_flow_v0.pt` (95% CI) | `best_stable.pt` `v1` (95% CI) | `v1` better / non-inferior |
+|---|---:|---:|---|
+| `crash_fraction` | **0.000** `[0.000, 0.000]` | **0.000** `[0.000, 0.000]` | True (`24 / 24` survived) |
+| `temperature_rel_err` | **0.0382** `[0.0355, 0.0407]` | 0.0985 `[0.0945, 0.1028]` | False |
+| `rdf_l1` (Å) | **0.0781** `[0.0767, 0.0800]` | 0.1353 `[0.1288, 0.1418]` | False |
+| `vacf_zero_rel_err` | **0.0100** `[0.0069, 0.0132]` | 0.0127 `[0.0086, 0.0170]` | False |
+| `D_rel_err` | **0.0890** `[0.0657, 0.1103]` | 0.0918 `[0.0701, 0.1128]` | False |
+
+Takeaway: ranking pre-`m=4` `v1` snapshots with the repulsion prior completely eliminates the `argon_full_oct29` crash failure (`15/15` surviving `10⁴` test steps, matching `v0` on VACF and short-time diffusion within overlapping CIs), but `best_stable.pt` equilibrates `+16.4%` warm (`110.5 K`), so `argon_flow_v0.pt` remains the primary argon release checkpoint.

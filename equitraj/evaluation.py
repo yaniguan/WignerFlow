@@ -57,7 +57,16 @@ def load_model(run_dir, ckpt, device, split="test", data_dir=None):
     finally:
         torch.set_default_dtype(prev_dtype)
     model = model.to(device).eval()
-    if getattr(ds, "particle_metadata", None) is not None and hasattr(model, "set_chemistry"):
+    if not ds.periodic and ds.bonds is None and int(model_cfg.get("max_bond_hops", 0)) > 0:
+        from equitraj.train import infer_vacuum_bonds_and_r0
+
+        inf_bonds, _ = infer_vacuum_bonds_and_r0(ds)
+        if inf_bonds is not None and len(inf_bonds) > 0:
+            ds.bonds = inf_bonds
+    if (
+        (getattr(ds, "particle_metadata", None) is not None or ds.bonds is not None)
+        and hasattr(model, "set_chemistry")
+    ):
         model.set_chemistry(
             charges=ds.charges,
             ff_types=ds.ff_types,
@@ -65,5 +74,5 @@ def load_model(run_dir, ckpt, device, split="test", data_dir=None):
             n_atoms=len(ds.types),
         )
     if getattr(model, "prior", None) is not None and ds.bonds is not None and len(ds.bonds) > 0:
-        model.prior.excluded_pairs = exclusions_from_bonds(ds.bonds, len(ds.types), device=device)
+        model.prior.excluded_pairs = exclusions_from_bonds(ds.bonds, len(ds.types), max_hops=2, device=device)
     return model, cfg, ds, step

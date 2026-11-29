@@ -54,6 +54,12 @@ def main(argv=None):
     ap.add_argument("--seeds", type=int, default=5)
     ap.add_argument("--starts", type=int, default=3)
     ap.add_argument("--sampling_steps", type=int, default=10)
+    ap.add_argument("--precision", choices=["fp32", "bf16", "fp8", "int8"], default="fp32",
+                    help="inference precision (uses FastRollout when not fp32)")
+    ap.add_argument("--fast", action="store_true",
+                    help="use FastRollout (Verlet + precomputed SH/Wigner + sliding spatial cache) even on CPU fp32")
+    ap.add_argument("--no_fast", action="store_true",
+                    help="disable default FastRollout acceleration on CUDA fp32")
     ap.add_argument("--thermostat_tau_fs", type=float, default=0.0, help=">0: CSVR switch S6 (reported separately)")
     ap.add_argument("--t_min_K", type=float, default=None,
                     help="low-temperature ('frozen') crash floor in K (default: T_gt / 3; <=0 disables)")
@@ -117,13 +123,28 @@ def main(argv=None):
     if args.thermostat_tau_fs > 0:
         thermostat = {"t_target": t_gt, "tau_fs": args.thermostat_tau_fs, "dt_fs": dt}
     t_max = 3.0 * t_gt
+    eff_precision = args.precision
     if is_ff:
         out = verlet_rollout(model, pos[:, -1], vel[:, -1], ds.types, box, ds.masses, args.steps,
                              substeps=cfg["stride_steps"], dt_fs=ds.meta["dt_fs"], save_every=1,
                              t_max=t_max, t_min=t_min)
     else:
+        predictor = None
+        use_fast = (args.precision != "fp32") or args.fast or (device.type == "cuda" and not args.no_fast)
+        if use_fast:
+            from equitraj.fast import FastRollout
+
+            predictor = FastRollout(
+                model,
+                sampling_steps=args.sampling_steps,
+                precision=args.precision,
+                neighbor="verlet",
+                precompute_sh_cg=True,
+                sliding_spatial_cache=True,
+            )
+            eff_precision = predictor.effective_precision
         out = rollout(model, pos, vel, ds.types, box, ds.masses, args.steps, sampling_steps=args.sampling_steps,
-                      save_every=1, t_max=t_max, t_min=t_min, thermostat=thermostat)
+                      save_every=1, t_max=t_max, t_min=t_min, thermostat=thermostat, predictor=predictor)
     x = out["positions"].numpy()   # (steps, B, N, 3)
     v = out["velocities"].numpy()
     crash = out["crash_step"].numpy()
@@ -139,7 +160,9 @@ def main(argv=None):
          "attention_version": getattr(model, "attention_version", None),
          "data_dir": cfg["data_dir"], "split": args.split, "train_step": int(step),
          "head": "forcefield+verlet" if is_ff else model.head_type, "target": "-" if is_ff else model.target,
-         "stride_fs": dt, "steps": args.steps, "n_rollouts": n_roll,
+         "stride_fs": dt, "steps": args.steps, "sampling_steps": int(args.sampling_steps),
+         "requested_precision": args.precision, "effective_precision": eff_precision,
+         "n_rollouts": n_roll,
          "seeds_per_start": seeds, "thermostat_tau_fs": args.thermostat_tau_fs, "T_ground_truth_K": t_gt,
          "command": [os.path.basename(sys.executable), *(sys.argv if argv is None else ["scripts/evaluate.py", *argv])]}
 

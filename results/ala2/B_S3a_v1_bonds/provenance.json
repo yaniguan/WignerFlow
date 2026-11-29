@@ -1,0 +1,10 @@
+{
+  "run": "ala2/B_S3a_v1_bonds",
+  "selected_checkpoint": "best_stable.pt",
+  "checkpoint_sha256": "a9021a8246bec5660f161f019a6b9ced9714699b1a696f33acfe5791d6d42324",
+  "release_export_sha256": "db0e39d74cbdcd88779663dbb96baa04f999ca369f12e8612b6788f2ca8290d2",
+  "release_export_mb": 7.91,
+  "attention_version": "v1",
+  "train_step": 14000,
+  "gpu": "NVIDIA L40S"
+}
