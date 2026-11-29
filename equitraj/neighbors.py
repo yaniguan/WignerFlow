@@ -134,3 +134,12 @@ class VerletList:
         dr = minimum_image(pos[self.src] - pos[self.dst], box)
         keep = dr.square().sum(-1) < self.cutoff ** 2
         return self.src[keep], self.dst[keep], dr[keep]
+
+
+def __getattr__(name):
+    if name in ("VerletSkinNeighborList", "BatchedVerletSkinNeighborList", "CachedBox", "CachedBatchBox"):
+        from equitraj import verlet_cache
+
+        return getattr(verlet_cache, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+

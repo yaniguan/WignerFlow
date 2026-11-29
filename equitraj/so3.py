@@ -64,8 +64,9 @@ def degree_index(lmax, device):
     dev = torch.device(device)
     key = (int(lmax), dev)
     if key not in _DEGREE_INDEX:
-        idx = [l for l in range(int(lmax) + 1) for _ in range(2 * l + 1)]
-        _DEGREE_INDEX[key] = torch.tensor(idx, dtype=torch.long, device=dev)
+        with torch.inference_mode(False):
+            idx = [l for l in range(int(lmax) + 1) for _ in range(2 * l + 1)]
+            _DEGREE_INDEX[key] = torch.tensor(idx, dtype=torch.long, device=dev)
     return _DEGREE_INDEX[key]
 
 
@@ -74,13 +75,14 @@ def clebsch_gordan(l1, l2, l3, dtype, device):
     dev = torch.device(device)
     key = (int(l1), int(l2), int(l3), dtype, dev)
     if key not in _CG_CACHE:
-        prev = torch.get_default_dtype()
-        torch.set_default_dtype(torch.float64)
-        try:
-            cg = o3.wigner_3j(int(l1), int(l2), int(l3)) * ((2 * int(l3) + 1) ** 0.5)
-        finally:
-            torch.set_default_dtype(prev)
-        _CG_CACHE[key] = cg.to(dtype=dtype, device=dev).contiguous()
+        with torch.inference_mode(False):
+            prev = torch.get_default_dtype()
+            torch.set_default_dtype(torch.float64)
+            try:
+                cg = o3.wigner_3j(int(l1), int(l2), int(l3)) * ((2 * int(l3) + 1) ** 0.5)
+            finally:
+                torch.set_default_dtype(prev)
+            _CG_CACHE[key] = cg.to(dtype=dtype, device=dev).contiguous()
     return _CG_CACHE[key]
 
 
@@ -94,15 +96,16 @@ def y_to_x(l, dtype, device):
     dev = torch.device(device)
     key = (l, dtype, dev)
     if key not in _Y_TO_X:
-        prev = torch.get_default_dtype()
-        torch.set_default_dtype(torch.float64)
-        try:
-            m = torch.tensor([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], dtype=torch.float64)
-            irrep = o3.Irrep(l, (-1) ** l)
-            d_mat = irrep.D_from_matrix(m)
-        finally:
-            torch.set_default_dtype(prev)
-        _Y_TO_X[key] = d_mat.to(dtype=dtype, device=dev)
+        with torch.inference_mode(False):
+            prev = torch.get_default_dtype()
+            torch.set_default_dtype(torch.float64)
+            try:
+                m = torch.tensor([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], dtype=torch.float64)
+                irrep = o3.Irrep(l, (-1) ** l)
+                d_mat = irrep.D_from_matrix(m)
+            finally:
+                torch.set_default_dtype(prev)
+            _Y_TO_X[key] = d_mat.to(dtype=dtype, device=dev)
     return _Y_TO_X[key]
 
 
