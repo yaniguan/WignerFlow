@@ -1,0 +1,19 @@
+{
+  "run": "argon/B_S3a_stable_ft",
+  "attention_version": "v1",
+  "best_stable_step": 0,
+  "best_stable_score": [
+    0.0,
+    0.0,
+    -2000.0,
+    0.40821967892908456
+  ],
+  "best_stable_sha256": "096fbda2ed63302093e6cfb8397bbfb016bd066c5fdbef1f5f1c88fcbd3f6989",
+  "release_export_sha256": "7a27302d92ea8dfa189504fed02bda218947ecea3170c1b0bbb8b153cc88d6d7",
+  "release_export_mb": 7.9,
+  "init_from": "results/argon/B_S3a_smooth_seed1/snapshots/step018000.pt",
+  "init_from_source_step": 18000,
+  "init_from_sha256": "35661f9a7752bf04eb930b8e39347f47273fa07443314dfdcedaf9961eac5e09",
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "torch_version": "2.11.0+cu128"
+}

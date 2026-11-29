@@ -137,12 +137,16 @@ class EquivariantLinear(nn.Module):
         self.bias = nn.Parameter(torch.zeros(c_out))
 
     def forward(self, x):
-        out = []
-        for l in range(self.lmax + 1):
-            out.append(x[:, l * l:(l + 1) ** 2, :] @ self.weights[l])
-        out = torch.cat(out, dim=1)
-        out[:, 0, :] = out[:, 0, :] + self.bias
-        return out
+        # Keep equivariant channel mixing in at least float32 even under bf16 autocast.
+        wdtype = torch.float64 if x.dtype == torch.float64 else torch.float32
+        with torch.autocast(device_type=x.device.type, enabled=False):
+            xw = x.to(wdtype)
+            out = []
+            for l in range(self.lmax + 1):
+                out.append(xw[:, l * l:(l + 1) ** 2, :] @ self.weights[l].to(wdtype))
+            out = torch.cat(out, dim=1)
+            out[:, 0, :] = out[:, 0, :] + self.bias.to(wdtype)
+        return out.to(x.dtype) if x.dtype == torch.float64 else out
 
 
 class EquivariantRMSNorm(nn.Module):
@@ -244,22 +248,43 @@ class SO2Linear(nn.Module):
             x[:, self.idx_m0, :].reshape(e, len(self.idx_m0) * c_in)
         ).view(e, len(self.idx_m0), self.c_out).to(out.dtype)
         for k in range(self.lmax):
-            xp = x[:, self.idx_plus[k], :].reshape(e, len(self.idx_plus[k]) * c_in)
-            xm = x[:, self.idx_minus[k], :].reshape(e, len(self.idx_minus[k]) * c_in)
-            yp = self.w1[k](xp)
-            ym = self.w1[k](xm)
-            if not self.parity:
-                yp = yp - self.w2[k](xm)
-                ym = ym + self.w2[k](xp)
-            out[:, self.idx_plus[k], :] = yp.view(e, len(self.idx_plus[k]), self.c_out).to(out.dtype)
-            out[:, self.idx_minus[k], :] = ym.view(e, len(self.idx_minus[k]), self.c_out).to(out.dtype)
+            n_l = len(self.idx_plus[k])
+            xp = x[:, self.idx_plus[k], :].reshape(e, n_l * c_in)
+            xm = x[:, self.idx_minus[k], :].reshape(e, n_l * c_in)
+            if self.parity:
+                # Batch +m and -m into a single GEMM when W2 = 0.
+                ypm = self.w1[k](torch.stack([xp, xm], dim=1))
+                yp, ym = ypm[:, 0], ypm[:, 1]
+            else:
+                yp = self.w1[k](xp) - self.w2[k](xm)
+                ym = self.w1[k](xm) + self.w2[k](xp)
+            out[:, self.idx_plus[k], :] = yp.view(e, n_l, self.c_out).to(out.dtype)
+            out[:, self.idx_minus[k], :] = ym.view(e, n_l, self.c_out).to(out.dtype)
         return out
 
 
 def per_l_scale(x, scale, lmax):
     """Multiply every component of degree l by scale[:, l, :] (E, lmax+1, C). Invariant, so allowed in the edge frame."""
-    reps = torch.tensor([2 * l + 1 for l in range(lmax + 1)], device=x.device)
-    return x * torch.repeat_interleave(scale, reps, dim=1)
+    return x * scale[:, so3.degree_index(lmax, scale.device), :]
+
+
+def cached_radial_cutoff(graph, dist, cutoff, n_rbf):
+    """Fetch or compute (rbf, env, log_env) once per (cutoff, n_rbf, dtype) on `graph`."""
+    if graph.get("_disable_radial_cache", False):
+        rbf = gaussian_rbf(dist, cutoff, n_rbf)
+        env = envelope(dist, cutoff)
+        log_env = torch.where(env > 0, env, torch.ones_like(env)).log().masked_fill(env <= 0, -torch.inf)
+        return rbf, env, log_env
+    cache = graph.setdefault("_radial_cache", {})
+    key = (float(cutoff), int(n_rbf), dist.dtype)
+    entry = cache.get(key)
+    if entry is None:
+        rbf = gaussian_rbf(dist, cutoff, n_rbf)
+        env = envelope(dist, cutoff)
+        log_env = torch.where(env > 0, env, torch.ones_like(env)).log().masked_fill(env <= 0, -torch.inf)
+        entry = (rbf, env, log_env)
+        cache[key] = entry
+    return entry
 
 
 def segment_softmax(logits, index, n):
@@ -269,10 +294,12 @@ def segment_softmax(logits, index, n):
     """
     h = logits.shape[1]
     idx = index[:, None].expand(-1, h)
-    max_per_node = torch.zeros((n, h), dtype=logits.dtype, device=logits.device)
-    max_per_node = max_per_node.scatter_reduce(0, idx, logits, reduce="amax", include_self=True)
-    ex = torch.exp(logits - max_per_node[index])
-    denom = torch.exp(-max_per_node).index_add(0, index, ex)
+    work_dtype = torch.float32 if logits.dtype in (torch.float16, torch.bfloat16) else logits.dtype
+    logits_w = logits.to(work_dtype)
+    max_per_node = torch.zeros((n, h), dtype=work_dtype, device=logits.device)
+    max_per_node = max_per_node.scatter_reduce(0, idx, logits_w, reduce="amax", include_self=True)
+    ex = torch.exp(logits_w - max_per_node[index])
+    denom = torch.exp(-max_per_node).to(ex.dtype).index_add(0, index, ex)
     return ex / denom[index]
 
 
@@ -280,10 +307,12 @@ def segment_softmax_v0(logits, index, n):
     """Softmax of logits (E, H) over all edges sharing the same receiving node (tag v0.1.0)."""
     h = logits.shape[1]
     idx = index[:, None].expand(-1, h)
-    max_per_node = torch.full((n, h), -torch.inf, dtype=logits.dtype, device=logits.device)
-    max_per_node = max_per_node.scatter_reduce(0, idx, logits, reduce="amax", include_self=True)
-    ex = torch.exp(logits - max_per_node[index])
-    denom = torch.zeros((n, h), dtype=logits.dtype, device=logits.device).index_add_(0, index, ex)
+    work_dtype = torch.float32 if logits.dtype in (torch.float16, torch.bfloat16) else logits.dtype
+    logits_w = logits.to(work_dtype)
+    max_per_node = torch.full((n, h), -torch.inf, dtype=work_dtype, device=logits.device)
+    max_per_node = max_per_node.scatter_reduce(0, idx, logits_w, reduce="amax", include_self=True)
+    ex = torch.exp(logits_w - max_per_node[index])
+    denom = torch.zeros((n, h), dtype=ex.dtype, device=logits.device).index_add_(0, index, ex)
     return ex / (denom[index] + 1e-16)
 
 
@@ -313,10 +342,15 @@ class GraphAttention(nn.Module):
         self.out = EquivariantLinear(lmax, c, c)
 
     def forward(self, x, graph):
-        src, dst, dist, wigner = graph["src"], graph["dst"], graph["dist"], graph["wigner"]
+        src, dst, dist = graph["src"], graph["dst"], graph["dist"]
         e = src.shape[0]
-        xe = torch.cat([so3.to_edge_frame(wigner, x[src]), so3.to_edge_frame(wigner, x[dst])], dim=-1)
-        rbf = gaussian_rbf(dist, self.cutoff, self.n_rbf)
+        w_blocks = graph.get("wigner_blocks")
+        x_pair = torch.cat([x[src], x[dst]], dim=-1)
+        if w_blocks is not None:
+            xe = so3.to_edge_frame_blocks(w_blocks, x_pair)
+        else:
+            xe = so3.to_edge_frame(graph["wigner"], x_pair)
+        rbf, env, log_env = cached_radial_cutoff(graph, dist, self.cutoff, self.n_rbf)
         if self.edge_dim > 0:
             edge_attr = graph.get("edge_attr")
             if edge_attr is None:
@@ -324,16 +358,17 @@ class GraphAttention(nn.Module):
             rbf = torch.cat([rbf, edge_attr.to(rbf.dtype)], dim=-1)
         rad = self.radial(rbf).view(e, self.lmax + 1, 2 * self.c)
         h = self.so2_1(per_l_scale(xe, rad, self.lmax))
-        env = envelope(dist, self.cutoff)
         if self.attention_version == "v0":
             alpha = segment_softmax_v0(self.logits(h[:, 0, :]), dst, x.shape[0])  # (E, heads)
             alpha = alpha * env[:, None]
         else:
-            # Avoid log(0) in backward even for masked edges.
-            log_env = torch.where(env > 0, env, torch.ones_like(env)).log()
-            log_env = log_env.masked_fill(env <= 0, -torch.inf)
             alpha = segment_softmax(self.logits(h[:, 0, :]) + log_env[:, None], dst, x.shape[0])  # (E, heads)
-        v = so3.from_edge_frame(wigner, self.so2_2(self.gate(h)))  # (E, S, C)
+        v_edge = self.so2_2(self.gate(h))
+        v = (
+            so3.from_edge_frame_blocks(w_blocks, v_edge)
+            if w_blocks is not None
+            else so3.from_edge_frame(graph["wigner"], v_edge)
+        )  # (E, S, C)
         v = v.view(e, v.shape[1], self.heads, self.c // self.heads) * alpha[:, None, :, None]
         agg = torch.zeros_like(x).index_add_(0, dst, v.view(e, v.shape[1], self.c).to(x.dtype))
         return self.out(agg)
@@ -389,9 +424,11 @@ class TemporalAttention(nn.Module):
         inv = self.invariants(hn)  # (B, k, N, n_inv)
         age = self.age(torch.arange(k - 1, -1, -1, device=h.device))  # frame k-1 is the newest (age 0)
         q = self.query(inv[:, -1]).view(b, n, self.heads, -1)
-        key = (self.key(inv) + age[None, :, None, :]).view(b, k, n, self.heads, -1)
-        logits = torch.einsum("bnhd,bknhd->bknh", q, key) / math.sqrt(q.shape[-1])
-        w = torch.softmax(logits, dim=1)  # over frames
+        k_lin = self.key(inv)
+        key = (k_lin + age[None, :, None, :].to(k_lin.dtype)).view(b, k, n, self.heads, -1)
+        logits = torch.einsum("bnhd,bknhd->bknh", q, key.to(q.dtype)) / math.sqrt(q.shape[-1])
+        logits_w = logits.float() if logits.dtype in (torch.float16, torch.bfloat16) else logits
+        w = torch.softmax(logits_w, dim=1)  # over frames
         v = self.value(hn.reshape(-1, s, c)).view(b, k, n, s, self.heads, -1)
-        mixed = torch.einsum("bknh,bknshd->bnshd", w, v).reshape(b * n, s, c)
+        mixed = torch.einsum("bknh,bknshd->bnshd", w.to(v.dtype), v).reshape(b * n, s, c)
         return h[:, -1] + self.out(mixed).view(b, n, s, c)

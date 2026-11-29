@@ -242,7 +242,20 @@ def _build_gate_verdict(crashed_at_step, frames_used, n_steps, t_rel_err, min_di
     }
 
 
-def _make_predictor(model):
+def _make_predictor(model, *, device="cpu", sampling_steps=10, precision="fp32", fast=False):
+    if fast or precision != "fp32":
+        from equitraj.fast import FastRollout
+
+        return FastRollout(
+            model,
+            sampling_steps=sampling_steps,
+            precision=precision,
+            neighbor="verlet",
+            precompute_sh_cg=True,
+            sliding_spatial_cache=True,
+        )
+    if str(device).startswith("cuda"):
+        return model
     from equitraj.api import FrameSplitPredictor
 
     try:
@@ -299,7 +312,7 @@ def _format_rollout_report(plan, ck, positions_i, velocities_i, crash_i, crash_r
     }
 
 
-def run_query(query, model_and_ckpt=None):
+def run_query(query, model_and_ckpt=None, *, precision="fp32", fast=False):
     """Run a model-only rollout from the bundled start frames and return a JSON report."""
     plan = plan_query(query)
     if plan["status"] != "planned":
@@ -324,7 +337,13 @@ def run_query(query, model_and_ckpt=None):
     t_min = _resolve_t_min(query, t_ref)
     box = None if demo["box"] is None else demo["box"][None]
     gen = torch.Generator(device=plan["device"]).manual_seed(plan["seed"])
-    pred = _make_predictor(model)
+    pred = _make_predictor(
+        model,
+        device=plan["device"],
+        sampling_steps=plan["sampling_steps"],
+        precision=precision,
+        fast=fast,
+    )
     with _float32_default():
         out = rollout(
             model, demo["pos"][None], demo["vel"][None], ck["types"], box, ck["masses"],
@@ -335,9 +354,13 @@ def run_query(query, model_and_ckpt=None):
     reason = out["diagnostics"]["crash_reason"][0] if crash >= 0 else None
     pos_0 = out["positions"][:, 0] if out["positions"] is not None else demo["pos"][:0]
     vel_0 = out["velocities"][:, 0] if out["velocities"] is not None else demo["vel"][:0]
-    return _format_rollout_report(
+    rep = _format_rollout_report(
         plan, ck, pos_0, vel_0, crash, reason, out["wall_s"], batch_size=1, model=model, t_min=t_min
     )
+    if precision != "fp32" or fast:
+        rep["requested_precision"] = precision
+        rep["effective_precision"] = getattr(pred, "effective_precision", precision)
+    return rep
 
 
 class _MultiSeedPredictor:
@@ -350,17 +373,26 @@ class _MultiSeedPredictor:
 
     def predict(self, pos, vel, types, box, masses, noise=None, n_steps=2):
         import torch
+        from equitraj.model import remove_com
 
         if noise is None and self.model.head_type == "flow":
-            parts = [
-                self.model.com_free_noise(1, types, masses, generator=g, like=vel)
+            b = len(self.generators)
+            n = types.shape[0]
+            eps_parts = [
+                torch.randn(n, 2, 3, generator=g, dtype=vel.dtype, device=g.device).to(vel.device)
                 for g in self.generators
             ]
-            noise = torch.cat(parts, dim=0)
+            eps = torch.cat(eps_parts, dim=0)
+            types_dev = types.to(vel.device)
+            masses_dev = masses.to(vel.device)
+            a, c = self.model.scale_up(eps, types_dev, b, masses=masses_dev)
+            noise = self.model.scale_down(
+                remove_com(a, masses_dev), remove_com(c, masses_dev), types_dev, masses=masses_dev
+            )
         return self.base.predict(pos, vel, types, box, masses, noise=noise, n_steps=n_steps)
 
 
-def run_batch_queries(queries, model_and_ckpt=None):
+def run_batch_queries(queries, model_and_ckpt=None, *, precision="fp32", fast=False):
     """Pack valid queries into batched pad-free rollouts and return one report per query."""
     if not isinstance(queries, (list, tuple)):
         raise ValueError("queries must be a list of query dicts")
@@ -416,7 +448,10 @@ def run_batch_queries(queries, model_and_ckpt=None):
         vel_b = demo["vel"][None].expand(b, *demo["vel"].shape).clone()
         box_b = None if demo["box"] is None else demo["box"][None].expand(b, 3, 3).clone()
         gens = [torch.Generator(device=dev).manual_seed(int(p["seed"])) for _, p in items]
-        pred = _MultiSeedPredictor(_make_predictor(model), model, gens)
+        base_pred = _make_predictor(
+            model, device=dev, sampling_steps=samp_steps, precision=precision, fast=fast
+        )
+        pred = _MultiSeedPredictor(base_pred, model, gens)
 
         t0 = time.perf_counter()
         with _float32_default():
@@ -431,9 +466,13 @@ def run_batch_queries(queries, model_and_ckpt=None):
             reason_i = out["diagnostics"]["crash_reason"][batch_i] if crash_i >= 0 else None
             pos_i = out["positions"][:, batch_i] if out["positions"] is not None else demo["pos"][:0]
             vel_i = out["velocities"][:, batch_i] if out["velocities"] is not None else demo["vel"][:0]
-            results[orig_idx] = _format_rollout_report(
+            rep = _format_rollout_report(
                 plan, ck, pos_i, vel_i, crash_i, reason_i, wall_s, batch_size=b, model=model, t_min=t_min
             )
+            if precision != "fp32" or fast:
+                rep["requested_precision"] = precision
+                rep["effective_precision"] = getattr(base_pred, "effective_precision", precision)
+            results[orig_idx] = rep
     return results
 
 

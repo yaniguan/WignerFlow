@@ -1,0 +1,848 @@
+{
+  "protocol": {
+    "checkpoints": [
+      "checkpoints/argon_flow_v0.pt",
+      "argon_flow_v1_stable_ft_release.pt"
+    ],
+    "data_dir": "data/argon",
+    "out": "results/argon/B_S3a_stable_ft/eval_multiseed",
+    "device": "cuda",
+    "split": "test",
+    "starts": 8,
+    "seeds": 3,
+    "steps": 1000,
+    "sampling_steps": 10,
+    "threads": 4,
+    "bootstrap": 2000,
+    "seed0": 0,
+    "bootstrap_seed": 1234
+  },
+  "method": "Per-rollout metrics; paired explicit RNG seeds across checkpoints. Percentile 95% cluster bootstrap of means over starts, retaining all seeds in each sampled start. Physical metrics use evaluate.py analysis conventions.",
+  "checkpoints": [
+    {
+      "checkpoint": "checkpoints/argon_flow_v0.pt",
+      "sha256": "4c8e035ee177bb8ad7d9abe45a95d047b5e5d49996ad8a38bff9ae9619ec3372",
+      "train_step": 10000,
+      "stride_fs": 50.0,
+      "head": "flow",
+      "reference": {
+        "temperature_K": 94.90594155226377,
+        "vacf_zero_fs": 307.44261867962945,
+        "D_cm2_s": 2.2192049045969977e-05
+      },
+      "rollouts": [
+        {
+          "start": 0,
+          "trajectory_id": 8,
+          "model_frame": 0,
+          "saved_frame": 0,
+          "seed": 0,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 66.35251069068909,
+          "temperature_rel_err": 0.033062845137288736,
+          "rdf_l1": 0.07624846493629464,
+          "vacf_zero_rel_err": 0.006993578966470053,
+          "D_rel_err": 0.11721166314254898
+        },
+        {
+          "start": 0,
+          "trajectory_id": 8,
+          "model_frame": 0,
+          "saved_frame": 0,
+          "seed": 1,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 65.66283297538757,
+          "temperature_rel_err": 0.042281676958559986,
+          "rdf_l1": 0.07691059399022625,
+          "vacf_zero_rel_err": 0.00012039765923596855,
+          "D_rel_err": 0.07969571191499661
+        },
+        {
+          "start": 0,
+          "trajectory_id": 8,
+          "model_frame": 0,
+          "saved_frame": 0,
+          "seed": 2,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 65.69571900367737,
+          "temperature_rel_err": 0.04525865261861032,
+          "rdf_l1": 0.08413819453538224,
+          "vacf_zero_rel_err": 0.005026090379949052,
+          "D_rel_err": 0.08616189673564854
+        },
+        {
+          "start": 1,
+          "trajectory_id": 9,
+          "model_frame": 0,
+          "saved_frame": 0,
+          "seed": 0,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 65.7277467250824,
+          "temperature_rel_err": 0.04725738183041558,
+          "rdf_l1": 0.08420591260615859,
+          "vacf_zero_rel_err": 0.01025257615269741,
+          "D_rel_err": 0.1489743147478177
+        },
+        {
+          "start": 1,
+          "trajectory_id": 9,
+          "model_frame": 0,
+          "saved_frame": 0,
+          "seed": 1,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 65.6673321723938,
+          "temperature_rel_err": 0.03743159547878018,
+          "rdf_l1": 0.0759338789869546,
+          "vacf_zero_rel_err": 0.001991674443062704,
+          "D_rel_err": 0.00798776824783467
+        },
+        {
+          "start": 1,
+          "trajectory_id": 9,
+          "model_frame": 0,
+          "saved_frame": 0,
+          "seed": 2,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 65.92308712005615,
+          "temperature_rel_err": 0.04677756786401378,
+          "rdf_l1": 0.07355052311179791,
+          "vacf_zero_rel_err": 0.0020479284639709485,
+          "D_rel_err": 0.08347157916003381
+        },
+        {
+          "start": 2,
+          "trajectory_id": 8,
+          "model_frame": 2499,
+          "saved_frame": 24990,
+          "seed": 0,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 66.03674387931824,
+          "temperature_rel_err": 0.029683795019168565,
+          "rdf_l1": 0.07721305637654785,
+          "vacf_zero_rel_err": 0.00850606778004598,
+          "D_rel_err": 0.05108140032133208
+        },
+        {
+          "start": 2,
+          "trajectory_id": 8,
+          "model_frame": 2499,
+          "saved_frame": 24990,
+          "seed": 1,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 66.19804072380066,
+          "temperature_rel_err": 0.022635692997453168,
+          "rdf_l1": 0.0701843765088219,
+          "vacf_zero_rel_err": 0.004856536422110046,
+          "D_rel_err": 0.1369927080377642
+        },
+        {
+          "start": 2,
+          "trajectory_id": 8,
+          "model_frame": 2499,
+          "saved_frame": 24990,
+          "seed": 2,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 65.97987914085388,
+          "temperature_rel_err": 0.04301277149397908,
+          "rdf_l1": 0.07849932314879442,
+          "vacf_zero_rel_err": 0.0069917988546681345,
+          "D_rel_err": 0.1901870630185496
+        },
+        {
+          "start": 3,
+          "trajectory_id": 9,
+          "model_frame": 2499,
+          "saved_frame": 24990,
+          "seed": 0,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 65.87716293334961,
+          "temperature_rel_err": 0.039649357995078585,
+          "rdf_l1": 0.07316661883379698,
+          "vacf_zero_rel_err": 0.0020942696086982183,
+          "D_rel_err": 0.003570368346266558
+        },
+        {
+          "start": 3,
+          "trajectory_id": 9,
+          "model_frame": 2499,
+          "saved_frame": 24990,
+          "seed": 1,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 66.1105329990387,
+          "temperature_rel_err": 0.03758013477442747,
+          "rdf_l1": 0.0702536914268108,
+          "vacf_zero_rel_err": 0.02492232370584875,
+          "D_rel_err": 0.010001028860619826
+        },
+        {
+          "start": 3,
+          "trajectory_id": 9,
+          "model_frame": 2499,
+          "saved_frame": 24990,
+          "seed": 2,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 65.76033186912537,
+          "temperature_rel_err": 0.031659082596837036,
+          "rdf_l1": 0.08829538081320998,
+          "vacf_zero_rel_err": 0.019879691994137527,
+          "D_rel_err": 0.06796770710195654
+        },
+        {
+          "start": 4,
+          "trajectory_id": 8,
+          "model_frame": 4998,
+          "saved_frame": 49980,
+          "seed": 0,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 65.72439479827881,
+          "temperature_rel_err": 0.03650705979176363,
+          "rdf_l1": 0.07466647515073323,
+          "vacf_zero_rel_err": 0.0025795911284600135,
+          "D_rel_err": 0.11890602320688097
+        },
+        {
+          "start": 4,
+          "trajectory_id": 8,
+          "model_frame": 4998,
+          "saved_frame": 49980,
+          "seed": 1,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 65.72306561470032,
+          "temperature_rel_err": 0.03983466023340167,
+          "rdf_l1": 0.09085772546471692,
+          "vacf_zero_rel_err": 0.013244897008231508,
+          "D_rel_err": 0.14137101181086487
+        },
+        {
+          "start": 4,
+          "trajectory_id": 8,
+          "model_frame": 4998,
+          "saved_frame": 49980,
+          "seed": 2,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 65.72755789756775,
+          "temperature_rel_err": 0.02641861519949573,
+          "rdf_l1": 0.07026974311180821,
+          "vacf_zero_rel_err": 0.013134696817158257,
+          "D_rel_err": 0.040979752794092425
+        },
+        {
+          "start": 5,
+          "trajectory_id": 9,
+          "model_frame": 4998,
+          "saved_frame": 49980,
+          "seed": 0,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 65.7324104309082,
+          "temperature_rel_err": 0.043847609533279285,
+          "rdf_l1": 0.08328521634449089,
+          "vacf_zero_rel_err": 0.01137081346954075,
+          "D_rel_err": 0.11602508272734263
+        },
+        {
+          "start": 5,
+          "trajectory_id": 9,
+          "model_frame": 4998,
+          "saved_frame": 49980,
+          "seed": 1,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 65.70271348953247,
+          "temperature_rel_err": 0.036855810482408886,
+          "rdf_l1": 0.07014487464300614,
+          "vacf_zero_rel_err": 0.010936638712729617,
+          "D_rel_err": 0.08215508650056738
+        },
+        {
+          "start": 5,
+          "trajectory_id": 9,
+          "model_frame": 4998,
+          "saved_frame": 49980,
+          "seed": 2,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 65.70944380760193,
+          "temperature_rel_err": 0.045051379325426584,
+          "rdf_l1": 0.0980263086452939,
+          "vacf_zero_rel_err": 0.003724518034266063,
+          "D_rel_err": 0.16410839127812452
+        },
+        {
+          "start": 6,
+          "trajectory_id": 8,
+          "model_frame": 7497,
+          "saved_frame": 74970,
+          "seed": 0,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 65.72124075889587,
+          "temperature_rel_err": 0.04075864629043165,
+          "rdf_l1": 0.07710528736058968,
+          "vacf_zero_rel_err": 0.009660206971182844,
+          "D_rel_err": 0.0585803835092995
+        },
+        {
+          "start": 6,
+          "trajectory_id": 8,
+          "model_frame": 7497,
+          "saved_frame": 74970,
+          "seed": 1,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 65.75478410720825,
+          "temperature_rel_err": 0.036754789214814364,
+          "rdf_l1": 0.08098423517776755,
+          "vacf_zero_rel_err": 0.024558990572230828,
+          "D_rel_err": 0.009177036422126193
+        },
+        {
+          "start": 6,
+          "trajectory_id": 8,
+          "model_frame": 7497,
+          "saved_frame": 74970,
+          "seed": 2,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 65.70036339759827,
+          "temperature_rel_err": 0.041236734306061375,
+          "rdf_l1": 0.07318305776185079,
+          "vacf_zero_rel_err": 0.008816545754333393,
+          "D_rel_err": 0.07731970067618965
+        },
+        {
+          "start": 7,
+          "trajectory_id": 9,
+          "model_frame": 7497,
+          "saved_frame": 74970,
+          "seed": 0,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 65.71333050727844,
+          "temperature_rel_err": 0.039649524208039834,
+          "rdf_l1": 0.07568325484349271,
+          "vacf_zero_rel_err": 0.014652418378550471,
+          "D_rel_err": 0.18291781960509618
+        },
+        {
+          "start": 7,
+          "trajectory_id": 9,
+          "model_frame": 7497,
+          "saved_frame": 74970,
+          "seed": 1,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 65.6833016872406,
+          "temperature_rel_err": 0.0355467432696441,
+          "rdf_l1": 0.07119903871218096,
+          "vacf_zero_rel_err": 0.027396568592642438,
+          "D_rel_err": 0.09246938033795085
+        },
+        {
+          "start": 7,
+          "trajectory_id": 9,
+          "model_frame": 7497,
+          "saved_frame": 74970,
+          "seed": 2,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 65.74273180961609,
+          "temperature_rel_err": 0.03807942142897777,
+          "rdf_l1": 0.08125196620919094,
+          "vacf_zero_rel_err": 0.007167486183407851,
+          "D_rel_err": 0.06941024677756483
+        }
+      ],
+      "metrics": {
+        "temperature_rel_err": {
+          "mean": 0.03820131450201489,
+          "ci95": [
+            0.035479092395739695,
+            0.04067951310850707
+          ],
+          "n_valid": 24,
+          "n_missing": 0,
+          "n_bootstrap_valid": 2000
+        },
+        "rdf_l1": {
+          "mean": 0.07813571661249659,
+          "ci95": [
+            0.07667681159090861,
+            0.08001765317288186
+          ],
+          "n_valid": 24,
+          "n_missing": 0,
+          "n_bootstrap_valid": 2000
+        },
+        "vacf_zero_rel_err": {
+          "mean": 0.010038596085567869,
+          "ci95": [
+            0.006890490534197499,
+            0.013199498449662958
+          ],
+          "n_valid": 24,
+          "n_missing": 0,
+          "n_bootstrap_valid": 2000
+        },
+        "D_rel_err": {
+          "mean": 0.08903013022006122,
+          "ci95": [
+            0.06569348905550135,
+            0.11034556953617672
+          ],
+          "n_valid": 24,
+          "n_missing": 0,
+          "n_bootstrap_valid": 2000
+        },
+        "crash_fraction": {
+          "mean": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "n_valid": 24,
+          "n_missing": 0,
+          "n_bootstrap_valid": 2000
+        },
+        "steps_survived": {
+          "mean": 1000.0,
+          "ci95": [
+            1000.0,
+            1000.0
+          ],
+          "n_valid": 24,
+          "n_missing": 0,
+          "n_bootstrap_valid": 2000
+        }
+      }
+    },
+    {
+      "checkpoint": "argon_flow_v1_stable_ft_release.pt",
+      "sha256": "7a27302d92ea8dfa189504fed02bda218947ecea3170c1b0bbb8b153cc88d6d7",
+      "train_step": 0,
+      "stride_fs": 50.0,
+      "head": "flow",
+      "reference": {
+        "temperature_K": 94.90594155226377,
+        "vacf_zero_fs": 307.44261867962945,
+        "D_cm2_s": 2.2192049045969977e-05
+      },
+      "rollouts": [
+        {
+          "start": 0,
+          "trajectory_id": 8,
+          "model_frame": 0,
+          "saved_frame": 0,
+          "seed": 0,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 41.16421294212341,
+          "temperature_rel_err": 0.09556252870287955,
+          "rdf_l1": 0.1315544906934581,
+          "vacf_zero_rel_err": 0.028467543809126816,
+          "D_rel_err": 0.09746172609512065
+        },
+        {
+          "start": 0,
+          "trajectory_id": 8,
+          "model_frame": 0,
+          "saved_frame": 0,
+          "seed": 1,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 39.057295083999634,
+          "temperature_rel_err": 0.09047525466177267,
+          "rdf_l1": 0.12278695589599735,
+          "vacf_zero_rel_err": 0.003279237560590355,
+          "D_rel_err": 0.13852151866618284
+        },
+        {
+          "start": 0,
+          "trajectory_id": 8,
+          "model_frame": 0,
+          "saved_frame": 0,
+          "seed": 2,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 39.02574419975281,
+          "temperature_rel_err": 0.0984196380551671,
+          "rdf_l1": 0.13241114018351038,
+          "vacf_zero_rel_err": 0.02551102703702495,
+          "D_rel_err": 0.17447998122712088
+        },
+        {
+          "start": 1,
+          "trajectory_id": 9,
+          "model_frame": 0,
+          "saved_frame": 0,
+          "seed": 0,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 39.04662346839905,
+          "temperature_rel_err": 0.0997320159901232,
+          "rdf_l1": 0.12651794245788714,
+          "vacf_zero_rel_err": 0.008913231480146496,
+          "D_rel_err": 0.13501651007043178
+        },
+        {
+          "start": 1,
+          "trajectory_id": 9,
+          "model_frame": 0,
+          "saved_frame": 0,
+          "seed": 1,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 39.086745738983154,
+          "temperature_rel_err": 0.11231038843522,
+          "rdf_l1": 0.1500714345181002,
+          "vacf_zero_rel_err": 0.027755272860098677,
+          "D_rel_err": 0.0675110746739828
+        },
+        {
+          "start": 1,
+          "trajectory_id": 9,
+          "model_frame": 0,
+          "saved_frame": 0,
+          "seed": 2,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 39.069432735443115,
+          "temperature_rel_err": 0.11090249299464065,
+          "rdf_l1": 0.15456569472729828,
+          "vacf_zero_rel_err": 0.02352617683241409,
+          "D_rel_err": 0.13706406567167773
+        },
+        {
+          "start": 2,
+          "trajectory_id": 8,
+          "model_frame": 2499,
+          "saved_frame": 24990,
+          "seed": 0,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 39.08468985557556,
+          "temperature_rel_err": 0.09190564524099844,
+          "rdf_l1": 0.1231462084836805,
+          "vacf_zero_rel_err": 0.0011489273524845425,
+          "D_rel_err": 0.03496069303709687
+        },
+        {
+          "start": 2,
+          "trajectory_id": 8,
+          "model_frame": 2499,
+          "saved_frame": 24990,
+          "seed": 1,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 39.12972450256348,
+          "temperature_rel_err": 0.09017691312958774,
+          "rdf_l1": 0.12915013298443973,
+          "vacf_zero_rel_err": 0.0002777810203673245,
+          "D_rel_err": 0.22543438918174136
+        },
+        {
+          "start": 2,
+          "trajectory_id": 8,
+          "model_frame": 2499,
+          "saved_frame": 24990,
+          "seed": 2,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 39.12889766693115,
+          "temperature_rel_err": 0.08884479638387378,
+          "rdf_l1": 0.12024948698950617,
+          "vacf_zero_rel_err": 0.01854793845584138,
+          "D_rel_err": 0.08100844545827146
+        },
+        {
+          "start": 3,
+          "trajectory_id": 9,
+          "model_frame": 2499,
+          "saved_frame": 24990,
+          "seed": 0,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 39.13663697242737,
+          "temperature_rel_err": 0.08301258504293686,
+          "rdf_l1": 0.1052685510516609,
+          "vacf_zero_rel_err": 0.015567338961546042,
+          "D_rel_err": 0.028367806825859043
+        },
+        {
+          "start": 3,
+          "trajectory_id": 9,
+          "model_frame": 2499,
+          "saved_frame": 24990,
+          "seed": 1,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 39.13716244697571,
+          "temperature_rel_err": 0.09944641159363177,
+          "rdf_l1": 0.13023704255261653,
+          "vacf_zero_rel_err": 0.010934898143422349,
+          "D_rel_err": 0.06677332339248526
+        },
+        {
+          "start": 3,
+          "trajectory_id": 9,
+          "model_frame": 2499,
+          "saved_frame": 24990,
+          "seed": 2,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 39.26557493209839,
+          "temperature_rel_err": 0.09928572694392247,
+          "rdf_l1": 0.13313610319382227,
+          "vacf_zero_rel_err": 0.005411590835385358,
+          "D_rel_err": 0.035337167092584554
+        },
+        {
+          "start": 4,
+          "trajectory_id": 8,
+          "model_frame": 4998,
+          "saved_frame": 49980,
+          "seed": 0,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 39.169198751449585,
+          "temperature_rel_err": 0.10886607614102362,
+          "rdf_l1": 0.13370316261647494,
+          "vacf_zero_rel_err": 0.02049865201538264,
+          "D_rel_err": 0.08172834297810581
+        },
+        {
+          "start": 4,
+          "trajectory_id": 8,
+          "model_frame": 4998,
+          "saved_frame": 49980,
+          "seed": 1,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 39.14626336097717,
+          "temperature_rel_err": 0.10016587210504709,
+          "rdf_l1": 0.13340845746863358,
+          "vacf_zero_rel_err": 0.02583869204257229,
+          "D_rel_err": 0.21596991260050705
+        },
+        {
+          "start": 4,
+          "trajectory_id": 8,
+          "model_frame": 4998,
+          "saved_frame": 49980,
+          "seed": 2,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 39.147019147872925,
+          "temperature_rel_err": 0.10406265474210706,
+          "rdf_l1": 0.13474049706547342,
+          "vacf_zero_rel_err": 0.015991994550114408,
+          "D_rel_err": 0.03332168485441553
+        },
+        {
+          "start": 5,
+          "trajectory_id": 9,
+          "model_frame": 4998,
+          "saved_frame": 49980,
+          "seed": 0,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 39.14595651626587,
+          "temperature_rel_err": 0.09879514470618662,
+          "rdf_l1": 0.14357268619827748,
+          "vacf_zero_rel_err": 0.005285983227400401,
+          "D_rel_err": 0.07875649801608249
+        },
+        {
+          "start": 5,
+          "trajectory_id": 9,
+          "model_frame": 4998,
+          "saved_frame": 49980,
+          "seed": 1,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 39.1457839012146,
+          "temperature_rel_err": 0.10008194986385063,
+          "rdf_l1": 0.16852211304358944,
+          "vacf_zero_rel_err": 0.001145756934722469,
+          "D_rel_err": 0.1406587779216908
+        },
+        {
+          "start": 5,
+          "trajectory_id": 9,
+          "model_frame": 4998,
+          "saved_frame": 49980,
+          "seed": 2,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 39.1436710357666,
+          "temperature_rel_err": 0.08955833318899727,
+          "rdf_l1": 0.14165799001231344,
+          "vacf_zero_rel_err": 0.009526864659873615,
+          "D_rel_err": 0.008568967384455155
+        },
+        {
+          "start": 6,
+          "trajectory_id": 8,
+          "model_frame": 7497,
+          "saved_frame": 74970,
+          "seed": 0,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 39.16476893424988,
+          "temperature_rel_err": 0.11349081735706028,
+          "rdf_l1": 0.1628733857901647,
+          "vacf_zero_rel_err": 0.01913067065160721,
+          "D_rel_err": 0.059875263276905066
+        },
+        {
+          "start": 6,
+          "trajectory_id": 8,
+          "model_frame": 7497,
+          "saved_frame": 74970,
+          "seed": 1,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 39.163639068603516,
+          "temperature_rel_err": 0.10882649453797485,
+          "rdf_l1": 0.12926292069638481,
+          "vacf_zero_rel_err": 0.010653426113449879,
+          "D_rel_err": 0.1168763092386873
+        },
+        {
+          "start": 6,
+          "trajectory_id": 8,
+          "model_frame": 7497,
+          "saved_frame": 74970,
+          "seed": 2,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 39.123440742492676,
+          "temperature_rel_err": 0.09562746643195769,
+          "rdf_l1": 0.12324919757960077,
+          "vacf_zero_rel_err": 0.006543575685103952,
+          "D_rel_err": 0.09764791927045557
+        },
+        {
+          "start": 7,
+          "trajectory_id": 9,
+          "model_frame": 7497,
+          "saved_frame": 74970,
+          "seed": 0,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 39.16273260116577,
+          "temperature_rel_err": 0.09855691954739468,
+          "rdf_l1": 0.153686764885101,
+          "vacf_zero_rel_err": 0.006328714232898503,
+          "D_rel_err": 0.01520562353358974
+        },
+        {
+          "start": 7,
+          "trajectory_id": 9,
+          "model_frame": 7497,
+          "saved_frame": 74970,
+          "seed": 1,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 39.125611543655396,
+          "temperature_rel_err": 0.09484866451474294,
+          "rdf_l1": 0.13323334586200283,
+          "vacf_zero_rel_err": 0.006581278732633422,
+          "D_rel_err": 0.0716858944305778
+        },
+        {
+          "start": 7,
+          "trajectory_id": 9,
+          "model_frame": 7497,
+          "saved_frame": 74970,
+          "seed": 2,
+          "crash_fraction": 0.0,
+          "steps_survived": 1000,
+          "wall_s": 39.135764837265015,
+          "temperature_rel_err": 0.09131306470953848,
+          "rdf_l1": 0.13057614455977828,
+          "vacf_zero_rel_err": 0.008904028780964681,
+          "D_rel_err": 0.06087641155670569
+        }
+      ],
+      "metrics": {
+        "temperature_rel_err": {
+          "mean": 0.09851116062585981,
+          "ci95": [
+            0.09448446916121257,
+            0.10284891170848252
+          ],
+          "n_valid": 24,
+          "n_missing": 0,
+          "n_bootstrap_valid": 2000
+        },
+        "rdf_l1": {
+          "mean": 0.1353159103962405,
+          "ci95": [
+            0.1287626065335067,
+            0.14178215746772935
+          ],
+          "n_valid": 24,
+          "n_missing": 0,
+          "n_bootstrap_valid": 2000
+        },
+        "vacf_zero_rel_err": {
+          "mean": 0.012740441748965494,
+          "ci95": [
+            0.008573486707899263,
+            0.016981506070692178
+          ],
+          "n_valid": 24,
+          "n_missing": 0,
+          "n_bootstrap_valid": 2000
+        },
+        "D_rel_err": {
+          "mean": 0.09179617943561387,
+          "ci95": [
+            0.07006372867932692,
+            0.11283391621221862
+          ],
+          "n_valid": 24,
+          "n_missing": 0,
+          "n_bootstrap_valid": 2000
+        },
+        "crash_fraction": {
+          "mean": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "n_valid": 24,
+          "n_missing": 0,
+          "n_bootstrap_valid": 2000
+        },
+        "steps_survived": {
+          "mean": 1000.0,
+          "ci95": [
+            1000.0,
+            1000.0
+          ],
+          "n_valid": 24,
+          "n_missing": 0,
+          "n_bootstrap_valid": 2000
+        }
+      }
+    }
+  ],
+  "wall_s": 2697.7811219368305
+}

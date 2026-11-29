@@ -66,8 +66,12 @@ def eval_rows():
     for path in sorted(glob.glob("results/*/*/eval*/metrics.json")):
         parts = Path(path).parts
         m = _read_json(path)
+        if "stability" not in m:
+            continue  # skip multiseed/summary reports that do not follow evaluate.py schema
         if m.get("split", "test") != "test":
             continue  # validation-set evaluations are only for choosing checkpoints
+        if parts[3].startswith("eval_mol") or ("bonds" in m and "rdf" not in m):
+            continue  # vacuum molecule evaluations are rendered in molecule_eval_rows()
         v = m.get("v0_verdict", {})
         system = parts[1]
         name = f"{parts[1]}/{parts[2]}" + ("" if parts[3] == "eval" else f" ({parts[3]})") + f", step {m.get('train_step', '?')}"
@@ -100,6 +104,48 @@ def eval_rows():
             f"{fmt(m.get('rdf', {}).get('peak_pos_err_A'))} | {fmt(m.get('rdf', {}).get('peak_height_rel_err'))} | "
             f"{fmt(m.get('vacf', {}).get('first_zero_rel_err'))} | {fmt(m.get('diffusion', {}).get('rel_err'))} | "
             f"{fmt(v.get('all_pass')) if v else '–'} |")
+    return rows
+
+
+def molecule_eval_rows():
+    rows = []
+    for path in sorted(glob.glob("results/*/*/eval_mol*/metrics.json")):
+        parts = Path(path).parts
+        m = _read_json(path)
+        if "stability" not in m:
+            continue  # skip multiseed/summary reports that do not follow evaluate.py schema
+        if m.get("split", "test") != "test":
+            continue
+        name = f"{parts[1]}/{parts[2]}" + ("" if parts[3] == "eval_mol" else f" ({parts[3]})") + f", step {m.get('train_step', '?')}"
+        st = m["stability"]
+        cfg_path = os.path.join(*parts[:3], "config.yaml")
+        cfg = _read_yaml(cfg_path) if os.path.exists(cfg_path) else {}
+        seed = cfg.get("seed", "?")
+        dev = str(m.get("speed", {}).get("device", ""))
+        is_cpu = dev.lower() == "cpu" or "cpu" in parts[3].lower()
+        rollout_label = f"{m['n_rollouts']} × {m['steps']}" + (" (CPU)" if is_cpu else "")
+        t_m = m.get("temperature", {}).get("T_model_second_half_K")
+        t_err = None if t_m is None else (t_m - m["T_ground_truth_K"]) / m["T_ground_truth_K"]
+        bonds = m.get("bonds", {})
+        pd = m.get("pair_distance", {})
+        vc = m.get("vacf", {})
+        rama = m.get("ramachandran", {})
+        crit = m.get("criteria", {})
+        hr_val = pd.get("h_r_mae", pd.get("l1"))
+        vdos_cos = vc.get("vdos_cosine_sim")
+        vdos_l1 = vc.get("vdos_l1")
+        rama_str = (
+            f"{fmt(rama.get('js_model_vs_matched_gt_window'))} (gt {fmt(rama.get('js_gt_vs_gt_own_spread'))})"
+            if rama.get("js_model_vs_matched_gt_window") is not None
+            else "–"
+        )
+        rows.append(
+            f"| {name} | {m.get('head', '?')} | {m.get('attention_version') or '?'} | {seed} | {m['stride_fs']:.0f} | "
+            f"{rollout_label} | {m['n_rollouts'] - st['crashed']}/{m['n_rollouts']} | "
+            f"{fmt(t_m, '.1f')} / {m['T_ground_truth_K']:.1f} ({fmt(t_err, '+.1%')}) | "
+            f"{fmt(bonds.get('mean_abs_err_A'))} | {fmt(hr_val)} | {fmt(vdos_cos)} | {fmt(vdos_l1)} | "
+            f"{rama_str} | {fmt(crit.get('all_pass')) if crit else '–'} |"
+        )
     return rows
 
 
@@ -171,6 +217,18 @@ def main():
               "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     rows = eval_rows()
     lines += rows if rows else ["| (no evaluated models yet) |" + " |" * 15]
+    mol_rows = molecule_eval_rows()
+    if mol_rows:
+        lines += [
+            "",
+            "## Small-molecule model rollouts (vacuum)",
+            "",
+            "Evaluated by `scripts/evaluate_molecule.py` with covalent bond-rupture checks (`max_bond_dev = 0.5`, steric clash `min_dist = 0.5 Å` plus `equitraj.mdbench` `0.5 Å / 0.7 Å` stability), intramolecular `h(r)` integrated L1 error, Nyquist-bounded VDOS cosine similarity and L1 error, and alanine dipeptide Ramachandran `(φ, ψ)` Jensen-Shannon divergence.",
+            "",
+            "| Run | Head | Attention | Seed | Stride (fs) | Rollouts × steps | Not crashed | T model / truth (K) | Bond MAE (Å) | h(r) MAE | VDOS cosine | VDOS L1 | Ramachandran JS | Criteria |",
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+            *mol_rows,
+        ]
     lines += [
         "",
         "## Reading the `kinematics` and `energy` diagnostics (`metrics.json`)",

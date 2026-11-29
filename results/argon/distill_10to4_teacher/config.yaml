@@ -1,0 +1,20 @@
+model:
+  head: flow
+  target: residual
+sampling_steps: 4
+seed: 1
+teacher: checkpoints/argon_flow_v0.pt
+teacher_steps: 10
+train_contexts:
+  batch_size: 8
+  n_batches: 512
+  n_windows: 4096
+  sha256: 1edffd761ca892ab4dde728b08632672ec6c17bfef91371612025821874cc5fe
+  train_trajectories:
+  - 0
+  - 1
+  - 2
+  - 3
+  - 4
+  - 5
+  - 6

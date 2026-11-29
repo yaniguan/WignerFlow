@@ -1,0 +1,41 @@
+model:
+  head: flow
+  target: residual
+sampling_steps: 1
+seed: 1
+selected_candidate: ep_lr1e-4
+train_contexts:
+  batch_size: 8
+  n_batches: 512
+  n_windows: 4096
+  sha256: 1edffd761ca892ab4dde728b08632672ec6c17bfef91371612025821874cc5fe
+  train_trajectories:
+  - 0
+  - 1
+  - 2
+  - 3
+  - 4
+  - 5
+  - 6
+val_candidates:
+  ep_lr1e-4:
+    T_K: 82.77209091194344
+    all_pass: false
+    crashed: 0
+    lr: 1e-4
+    median_steps: 4000.0
+    supervised_weight: '0.0'
+  ep_lr2e-5:
+    T_K: 75.19966852326452
+    all_pass: false
+    crashed: 0
+    lr: 2e-5
+    median_steps: 4000.0
+    supervised_weight: '0.0'
+  ep_lr5e-5:
+    T_K: 74.40001491889127
+    all_pass: false
+    crashed: 0
+    lr: 5e-5
+    median_steps: 4000.0
+    supervised_weight: '0.0'

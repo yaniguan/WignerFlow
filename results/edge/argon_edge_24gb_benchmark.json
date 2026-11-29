@@ -1,0 +1,139 @@
+{
+  "schema": "wignerflow.edge_query_benchmark/v1",
+  "hardware": {
+    "requested_device": "cuda",
+    "torch_version": "2.11.0+cu128",
+    "physical_gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+    "physical_vram_gib": 94.97,
+    "enforced_vram_budget_gib": 24.0,
+    "memory_fraction_cap": 0.252705,
+    "compute_capability": "12.0"
+  },
+  "student_checkpoint": {
+    "path": "argon_student_1step.pt",
+    "fp32_sha256": "027467768fdda98773db7d9d470ef73e7cbfc209145aadb3aa121d1cf88894eb",
+    "fp32_file_mb": 7.896,
+    "int8_edge_sha256": "562625fd9505da0399208b6cf4070076dee29ae91352563990af08fc523b9738",
+    "int8_edge_file_mb": 2.171,
+    "compression_ratio": 3.636,
+    "sampling_steps": 1,
+    "attention_version": "v0",
+    "train_step": 10000
+  },
+  "modes": {
+    "fp32": {
+      "requested_precision": "fp32",
+      "effective_precision": "fp32",
+      "model_param_buffer_mb": 7.782,
+      "single_query": {
+        "n_steps": 20,
+        "sampling_steps": 1,
+        "latency_mean_ms": 470.753,
+        "latency_p50_ms": 467.359,
+        "latency_p95_ms": 477.551,
+        "queries_per_s": 2.124,
+        "steps_per_s": 42.485,
+        "peak_allocated_mib": 311.51,
+        "peak_reserved_mib": 356.0,
+        "sample_context": [
+          "[physics] argon: 20 of 20 steps (1 ps requested), checkpoint step 10000.",
+          "[physics] mean T 97.5 K vs reference 94.9 K (+2.8%); closest pair 3.11 A.",
+          "[physics] caveats: model-only rollout: no thermostat, no force field; trained on LJ argon only; not valid for other molecules; short rollouts say little about long-time stability (see docs/STABILITY.md)."
+        ]
+      },
+      "batched_queries": {
+        "batch_size": 8,
+        "n_steps": 20,
+        "batch_latency_mean_ms": 1174.438,
+        "effective_ms_per_query": 146.805,
+        "queries_per_s": 6.812,
+        "peak_allocated_mib": 2294.75
+      },
+      "surrogate_gate": {
+        "n_seeds": 5,
+        "n_steps": 1000,
+        "simulated_ps": 50.0,
+        "pass_count": 5,
+        "all_passed": true,
+        "mean_abs_T_rel_err": 0.06552,
+        "worst_min_pair_distance_A": 3.0501
+      }
+    },
+    "bf16": {
+      "requested_precision": "bf16",
+      "effective_precision": "bf16",
+      "model_param_buffer_mb": 7.782,
+      "single_query": {
+        "n_steps": 20,
+        "sampling_steps": 1,
+        "latency_mean_ms": 521.022,
+        "latency_p50_ms": 516.556,
+        "latency_p95_ms": 523.831,
+        "queries_per_s": 1.919,
+        "steps_per_s": 38.386,
+        "peak_allocated_mib": 316.23,
+        "peak_reserved_mib": 346.0,
+        "sample_context": [
+          "[physics] argon: 20 of 20 steps (1 ps requested), checkpoint step 10000.",
+          "[physics] mean T 99.2 K vs reference 94.9 K (+4.6%); closest pair 3.12 A.",
+          "[physics] caveats: model-only rollout: no thermostat, no force field; trained on LJ argon only; not valid for other molecules; short rollouts say little about long-time stability (see docs/STABILITY.md)."
+        ]
+      },
+      "batched_queries": {
+        "batch_size": 8,
+        "n_steps": 20,
+        "batch_latency_mean_ms": 1161.325,
+        "effective_ms_per_query": 145.166,
+        "queries_per_s": 6.889,
+        "peak_allocated_mib": 2274.98
+      },
+      "surrogate_gate": {
+        "n_seeds": 5,
+        "n_steps": 1000,
+        "simulated_ps": 50.0,
+        "pass_count": 0,
+        "all_passed": false,
+        "mean_abs_T_rel_err": 0.7177,
+        "worst_min_pair_distance_A": 2.6853
+      }
+    },
+    "int8": {
+      "requested_precision": "int8",
+      "effective_precision": "int8",
+      "model_param_buffer_mb": 4.346,
+      "single_query": {
+        "n_steps": 20,
+        "sampling_steps": 1,
+        "latency_mean_ms": 579.139,
+        "latency_p50_ms": 579.116,
+        "latency_p95_ms": 580.592,
+        "queries_per_s": 1.727,
+        "steps_per_s": 34.534,
+        "peak_allocated_mib": 327.99,
+        "peak_reserved_mib": 362.0,
+        "sample_context": [
+          "[physics] argon: 20 of 20 steps (1 ps requested), checkpoint step 10000.",
+          "[physics] mean T 96.5 K vs reference 94.9 K (+1.7%); closest pair 3.11 A.",
+          "[physics] caveats: model-only rollout: no thermostat, no force field; trained on LJ argon only; not valid for other molecules; short rollouts say little about long-time stability (see docs/STABILITY.md)."
+        ]
+      },
+      "batched_queries": {
+        "batch_size": 8,
+        "n_steps": 20,
+        "batch_latency_mean_ms": 1312.463,
+        "effective_ms_per_query": 164.058,
+        "queries_per_s": 6.095,
+        "peak_allocated_mib": 2397.34
+      },
+      "surrogate_gate": {
+        "n_seeds": 5,
+        "n_steps": 1000,
+        "simulated_ps": 50.0,
+        "pass_count": 0,
+        "all_passed": false,
+        "mean_abs_T_rel_err": 0.27555,
+        "worst_min_pair_distance_A": 3.0633
+      }
+    }
+  }
+}

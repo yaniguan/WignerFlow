@@ -28,7 +28,15 @@ import torch
 import torch.nn as nn
 
 from equitraj import so3
-from equitraj.layers import MLP, Block, EquivariantLinear, TemporalAttention, envelope, gaussian_rbf
+from equitraj.layers import (
+    MLP,
+    Block,
+    EquivariantLinear,
+    TemporalAttention,
+    cached_radial_cutoff,
+    envelope,
+    gaussian_rbf,
+)
 from equitraj.neighbors import brute_force, cell_list
 from equitraj.pair_masks import bond_hop_matrix
 from equitraj.prior import RepulsionPrior
@@ -38,7 +46,8 @@ def build_graph(pos, box, cutoff, lmax, method="brute_force"):
     """Neighbor graph for F frames at once, concatenated.
 
     pos: (F, N, 3). box: (F, 3, 3) or None. Node index of atom i in frame f is f*N + i.
-    Returns a dict with src, dst, vec (points from dst to src), dist, and the edge Wigner-D matrices.
+    Returns a dict with src, dst, vec (points from dst to src), dist, the edge Wigner-D matrices,
+    plus precomputed block-compact Wigner views and m=0 spherical harmonics (`sh_m0`).
     """
     fn = cell_list if method == "cell_list" else brute_force
     n = pos.shape[1]
@@ -49,8 +58,39 @@ def build_graph(pos, box, cutoff, lmax, method="brute_force"):
         dsts.append(d + f * n)
         vecs.append(v)
     src, dst, vec = torch.cat(srcs), torch.cat(dsts), torch.cat(vecs)
-    return {"src": src, "dst": dst, "vec": vec, "dist": torch.linalg.norm(vec, dim=-1),
-            "wigner": so3.edge_wigner(vec, lmax)}
+    wigner = so3.edge_wigner(vec, lmax)
+    w_blocks, sh_m0 = so3.blocks_from_dense_wigner(wigner, lmax)
+    return {
+        "src": src,
+        "dst": dst,
+        "vec": vec,
+        "dist": torch.linalg.norm(vec, dim=-1),
+        "wigner": wigner,
+        "wigner_blocks": w_blocks,
+        "sh_m0": sh_m0,
+    }
+
+
+def build_graph_compact(pos, box, cutoff, lmax, method="brute_force"):
+    """Same neighbor graph as build_graph, storing only block-compact Wigner-D and `sh_m0`."""
+    fn = cell_list if method == "cell_list" else brute_force
+    n = pos.shape[1]
+    srcs, dsts, vecs = [], [], []
+    for f in range(pos.shape[0]):
+        s, d, v = fn(pos[f], None if box is None else box[f], cutoff)
+        srcs.append(s + f * n)
+        dsts.append(d + f * n)
+        vecs.append(v)
+    src, dst, vec = torch.cat(srcs), torch.cat(dsts), torch.cat(vecs)
+    w_blocks, sh_m0 = so3.edge_wigner_blocks(vec, lmax)
+    return {
+        "src": src,
+        "dst": dst,
+        "vec": vec,
+        "dist": torch.linalg.norm(vec, dim=-1),
+        "wigner_blocks": w_blocks,
+        "sh_m0": sh_m0,
+    }
 
 
 def build_graph_plain(pos, box, cutoff, method="brute_force"):
@@ -128,9 +168,10 @@ class Denoiser(nn.Module):
         if candidate_graph_fn is not None:
             graph = candidate_graph_fn(y_tau, tau_per_node)
         x = cond.clone()
-        x[:, 1:4, :] = x[:, 1:4, :] + self.y_in(y_tau.transpose(1, 2))  # (B*N, 3, c)
-        inv = torch.stack([y_tau[:, 0].norm(dim=-1), y_tau[:, 1].norm(dim=-1), (y_tau[:, 0] * y_tau[:, 1]).sum(-1)], -1)
-        x[:, 0, :] = x[:, 0, :] + self.scalar_in(torch.cat([timestep_embedding(tau_per_node, self.c), inv], -1))
+        yt = y_tau.to(cond.dtype)
+        x[:, 1:4, :] = x[:, 1:4, :] + self.y_in(yt.transpose(1, 2))  # (B*N, 3, c)
+        inv = torch.stack([yt[:, 0].norm(dim=-1), yt[:, 1].norm(dim=-1), (yt[:, 0] * yt[:, 1]).sum(-1)], -1)
+        x[:, 0, :] = x[:, 0, :] + self.scalar_in(torch.cat([timestep_embedding(tau_per_node, self.c).to(inv.dtype), inv], -1))
         for blk in self.blocks:
             x = blk(x, graph)
         return self.y_out(self.readout(x)[:, 1:4, :]).transpose(1, 2)  # (B*N, 2, 3)
@@ -347,14 +388,20 @@ class EquiTraj(nn.Module):
         # "edge-degree" embedding: each edge adds a learned function of its length on the m=0
         # components in the edge frame, rotated back (= a function of the edge's spherical harmonics)
         e = graph["src"].shape[0]
-        rbf = gaussian_rbf(graph["dist"], self.cutoff, self.n_rbf)
+        rbf, env, _ = cached_radial_cutoff(graph, graph["dist"], self.cutoff, self.n_rbf)
         if self.edge_dim > 0 and "edge_attr" in graph:
             rbf = torch.cat([rbf, graph["edge_attr"].to(rbf.dtype)], dim=-1)
         rad = self.edge_radial(rbf).view(e, self.lmax + 1, self.c)
-        rad = rad * self.edge_type(t[graph["src"]])[:, None, :] * envelope(graph["dist"], self.cutoff)[:, None, None]
-        ye = torch.zeros(e, s, self.c, dtype=x.dtype, device=x.device)
-        ye[:, [so3.index(l, 0) for l in range(self.lmax + 1)], :] = rad.to(ye.dtype)
-        agg = torch.zeros_like(x).index_add_(0, graph["dst"], so3.from_edge_frame(graph["wigner"], ye).to(x.dtype))
+        rad = rad * self.edge_type(t[graph["src"]])[:, None, :] * env[:, None, None]
+        sh_m0 = graph.get("sh_m0")
+        if sh_m0 is not None:
+            deg_idx = so3.degree_index(self.lmax, rad.device)
+            edge_msg = (sh_m0[:, :, None].to(rad.dtype) * rad[:, deg_idx, :]).to(x.dtype)
+        else:
+            ye = torch.zeros(e, s, self.c, dtype=x.dtype, device=x.device)
+            ye[:, [so3.index(l, 0) for l in range(self.lmax + 1)], :] = rad.to(ye.dtype)
+            edge_msg = so3.from_edge_frame(graph["wigner"], ye).to(x.dtype)
+        agg = torch.zeros_like(x).index_add_(0, graph["dst"], edge_msg)
         return x + agg / 10.0
 
     def encode(self, pos, vel, types, box, graphs=None, *, charges=None, ff_types=None, bonds=None, stride_fs=None):

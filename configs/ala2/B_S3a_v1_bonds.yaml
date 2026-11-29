@@ -1,0 +1,69 @@
+# Alanine dipeptide in vacuum (22 atoms, stride 20 fs = 10 x 2 fs):
+# v1 cutoff-continuous attention, covalent bond-hop embeddings, 1-2/1-3 nonbonded exclusions,
+# gradual unroll 1 -> 2 -> 4 with LR re-warmup, per-step unroll loss, spike guard, and bond-rupture checks.
+data_dir: data/ala2
+stride_steps: 10
+k: 3
+seed: 1
+model:
+  head: flow
+  attention_version: v1
+  lmax: 2
+  channels: 64
+  heads: 8
+  n_rbf: 32
+  cutoff: 6.0
+  n_spatial: 2
+  n_fusion: 2
+  n_denoiser: 2
+  parity: true
+  use_velocity: true
+  target: residual
+  max_bond_hops: 3
+  repulsion_prior:
+    enabled: true
+    strength: 0.5
+    rmin_scale: 0.90
+    width: 0.1
+    n_iter: 2
+    damp_velocity: 0.0
+    percentile: 0.1
+train:
+  infer_bonds: true
+  constrained_dof: true
+  batch_size: 16
+  lr: 0.00025
+  steps: 16000
+  warmup: 500
+  rewarmup_steps: 800
+  grad_clip: 0.5
+  loss_spike_factor: 5.0
+  noise_schedule:
+  - [0, 0.015]
+  - [16000, 0.005]
+  unroll:
+  - [0, 1]
+  - [4000, 2]
+  - [9000, 4]
+  backprop: truncated
+  unroll_sampling_steps: 2
+  unroll_loss_weights: [1.0, 1.0, 1.0, 1.0]
+  overlap_penalty:
+    weight: 0.05
+    rmin_scale: 0.95
+  workers: 4
+  start_every: 2
+  ckpt_minutes: 15
+eval:
+  every: 2000
+  val_batches: 20
+  bond_checks: true
+  max_bond_dev: 0.5
+  min_dist: 0.5
+  rollout_steps: 1000
+  rollout_starts: 4
+  rollout_steps_select: 2000
+  rollout_starts_select: 4
+  sampling_steps: 10
+name: B_S3a_v1_bonds
+out_dir: results/ala2/B_S3a_v1_bonds

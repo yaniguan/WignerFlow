@@ -183,23 +183,29 @@ def unroll_weights_for(weights, m, like):
 def _single_frame_graph(verlet, pos_f, box_f, lmax):
     """Single-frame neighbor graph from a stateful VerletList (differentiable w.r.t. pos_f)."""
     src, dst, vec = verlet(pos_f, box_f)
+    w_blocks, sh_m0 = so3.edge_wigner_blocks(vec, lmax)
     return {
         "src": src,
         "dst": dst,
         "vec": vec,
         "dist": torch.linalg.norm(vec, dim=-1),
-        "wigner": so3.edge_wigner(vec, lmax),
+        "wigner_blocks": w_blocks,
+        "sh_m0": sh_m0,
     }
 
 
 def _collate_frame_graphs(frames_flat, n):
     """Concatenate single-frame graphs so node i in frame f has index f * n + i."""
+    n_blocks = len(frames_flat[0]["wigner_blocks"])
     return {
         "src": torch.cat([fg["src"] + f * n for f, fg in enumerate(frames_flat)], dim=0),
         "dst": torch.cat([fg["dst"] + f * n for f, fg in enumerate(frames_flat)], dim=0),
         "vec": torch.cat([fg["vec"] for fg in frames_flat], dim=0),
         "dist": torch.cat([fg["dist"] for fg in frames_flat], dim=0),
-        "wigner": torch.cat([fg["wigner"] for fg in frames_flat], dim=0),
+        "wigner_blocks": tuple(
+            torch.cat([fg["wigner_blocks"][li] for fg in frames_flat], dim=0) for li in range(n_blocks)
+        ),
+        "sh_m0": torch.cat([fg["sh_m0"] for fg in frames_flat], dim=0),
     }
 
 
@@ -327,6 +333,51 @@ def training_loss(model, pos, vel, box, types, masses, m, noise_sigma, backprop,
     return loss
 
 
+_COVALENT_RADIUS_A = {
+    "H": 0.31,
+    "C": 0.76,
+    "N": 0.71,
+    "O": 0.66,
+    "F": 0.57,
+    "P": 1.07,
+    "S": 1.05,
+    "Cl": 1.02,
+}
+
+
+def infer_vacuum_bonds_and_r0(ds, scale=1.25, max_frames=2000):
+    """Infer covalent bond pairs (B, 2) and reference bond lengths r0 (B,) for vacuum molecules."""
+    bonds = getattr(ds, "bonds", None)
+    if bonds is None or len(bonds) == 0:
+        if ds.periodic:
+            return None, None
+        elements = [str(e) for e in ds.meta["elements"]]
+        if any(e not in _COVALENT_RADIUS_A for e in elements):
+            return None, None
+        x0 = np.asarray(ds.pos[0][0], dtype=np.float64)
+        radii = np.array([_COVALENT_RADIUS_A[e] for e in elements], dtype=np.float64)
+        dist0 = np.linalg.norm(x0[:, None, :] - x0[None, :, :], axis=-1)
+        ii, jj = np.where(np.triu(dist0 < scale * (radii[:, None] + radii[None, :]), k=1))
+        if len(ii) == 0:
+            return None, None
+        bonds_np = np.stack([ii, jj], axis=1).astype(np.int64)
+        bonds = torch.from_numpy(bonds_np)
+    else:
+        bonds = torch.as_tensor(bonds, dtype=torch.long).reshape(-1, 2)
+        bonds_np = bonds.cpu().numpy()
+
+    lengths = []
+    step_f = max(1, int(getattr(ds, "f", 1)))
+    for traj_pos in ds.pos:
+        sub = np.asarray(traj_pos[: max_frames * step_f : step_f], dtype=np.float64)
+        if len(sub) > 0:
+            lengths.append(np.linalg.norm(sub[:, bonds_np[:, 0], :] - sub[:, bonds_np[:, 1], :], axis=-1))
+    if not lengths:
+        return bonds, None
+    r0 = torch.from_numpy(np.concatenate(lengths, axis=0).mean(axis=0).astype(np.float32))
+    return bonds, r0
+
+
 def build_loss_options(tc, ds, model, device):
     """Build optional keyword arguments for training_loss from the train config."""
     opts = {
@@ -335,7 +386,11 @@ def build_loss_options(tc, ds, model, device):
         "verlet_skin": tc.get("verlet_skin"),
     }
     bonds = getattr(ds, "bonds", None)
-    excl = exclusions_from_bonds(bonds, len(ds.types), device=device) if bonds is not None and len(bonds) > 0 else None
+    excl = (
+        exclusions_from_bonds(bonds, len(ds.types), max_hops=2, device=device)
+        if bonds is not None and len(bonds) > 0
+        else None
+    )
     if excl is not None:
         opts["excluded_pairs"] = excl
     nts = tc.get("noise_type_scale")
@@ -432,7 +487,7 @@ def resolve_eval_t_min(ec, t_ref):
 
 
 def validation_rollout(model, ds, n_starts, n_steps, sampling_steps, device, t_ref, diag_sink=None,
-                       n_constraints=0, t_min=_AUTO_T_MIN):
+                       n_constraints=0, t_min=_AUTO_T_MIN, *, bond_checks=False, max_bond_dev=0.5, min_dist=0.5):
     """Short rollouts from evenly spaced validation windows. Returns stability and RDF metrics.
 
     Only windows with n_steps frames of ground truth after them are used as starts.
@@ -440,6 +495,8 @@ def validation_rollout(model, ds, n_starts, n_steps, sampling_steps, device, t_r
     n_constraints: removed from the degrees of freedom in the temperature (0 by default).
     t_min: low-temperature ('frozen') crash threshold in K; defaults to t_ref / 3 when omitted,
         and is disabled when None or <= 0.
+    bond_checks: when True on bonded systems, checks relative bond deviation (`max_bond_dev`) and
+        excludes 1-2/1-3 bonded pairs from `min_dist` clash checks.
     """
     eff_t_min = (
         float(t_ref) / 3.0
@@ -453,10 +510,17 @@ def validation_rollout(model, ds, n_starts, n_steps, sampling_steps, device, t_r
     box = torch.stack([it[2] for it in items]) if ds.periodic else None
     every = max(1, n_steps // 50)
     bonds = getattr(ds, "bonds", None)
-    excl = exclusions_from_bonds(bonds, len(ds.types)) if bonds is not None and len(bonds) > 0 else None
+    bond_r0 = None
+    if bond_checks:
+        inf_bonds, inf_r0 = infer_vacuum_bonds_and_r0(ds)
+        if inf_bonds is not None and len(inf_bonds) > 0:
+            bonds, bond_r0 = inf_bonds, inf_r0
+    excl = exclusions_from_bonds(bonds, len(ds.types), max_hops=2) if bonds is not None and len(bonds) > 0 else None
+    roll_Bonds = bonds if (bond_checks and bond_r0 is not None) else None
     out = rollout(model, pos, vel, ds.types, box, ds.masses, n_steps,
-                  sampling_steps=sampling_steps, save_every=every, t_max=3 * t_ref, t_min=eff_t_min,
-                  excluded_pairs=excl)
+                  sampling_steps=sampling_steps, save_every=every, min_dist=min_dist,
+                  t_max=3 * t_ref, t_min=eff_t_min, bonds=roll_Bonds, bond_r0=bond_r0,
+                  max_bond_dev=max_bond_dev, excluded_pairs=excl)
     crash = out["crash_step"]
     crashed = crash >= 0
     metrics = {"val_crash_frac": crashed.float().mean().item(),
@@ -726,16 +790,28 @@ def main():
     model_cfg = dict(cfg["model"])
     if model_cfg.get("n_ff_types") == "auto":
         model_cfg["n_ff_types"] = 0 if train_ds.ff_type_names is None else len(train_ds.ff_type_names)
+    if (
+        not train_ds.periodic
+        and train_ds.bonds is None
+        and (ec.get("bond_checks", False) or int(model_cfg.get("max_bond_hops", 0)) > 0 or tc.get("infer_bonds", False))
+    ):
+        inf_bonds, _ = infer_vacuum_bonds_and_r0(train_ds)
+        if inf_bonds is not None and len(inf_bonds) > 0:
+            train_ds.bonds = inf_bonds
+            val_ds.bonds = inf_bonds.clone()
     cfg["model"] = dict(model_cfg)
     model = make_model(n_types=len(train_ds.elements), k=cfg["k"], stride_fs=train_ds.stride_fs, **model_cfg).to(device)
-    if getattr(train_ds, "particle_metadata", None) is not None and hasattr(model, "set_chemistry"):
+    if (
+        (getattr(train_ds, "particle_metadata", None) is not None or train_ds.bonds is not None)
+        and hasattr(model, "set_chemistry")
+    ):
         model.set_chemistry(
             charges=train_ds.charges,
             ff_types=train_ds.ff_types,
             bonds=train_ds.bonds,
             n_atoms=len(train_ds.types),
         )
-    train_excl = (exclusions_from_bonds(train_ds.bonds, len(train_ds.types), device=device)
+    train_excl = (exclusions_from_bonds(train_ds.bonds, len(train_ds.types), max_hops=2, device=device)
                   if train_ds.bonds is not None and len(train_ds.bonds) > 0 else None)
     if model.prior is not None and train_excl is not None:
         model.prior.excluded_pairs = train_excl
@@ -845,13 +921,18 @@ def main():
                     val.append(training_loss(model, vp, vv, vb, types, masses, 1, 0.0, "truncated", 2).item())
                 metrics = {"step": step, "val_loss": float(np.mean(val))}
                 diags = []
+                bc_on = bool(ec.get("bond_checks", False))
+                bc_dev = float(ec.get("max_bond_dev", 0.5))
+                bc_min_d = float(ec.get("min_dist", 0.5))
                 metrics.update(validation_rollout(model, val_ds, ec.get("rollout_starts", 4), ec.get("rollout_steps", 500),
                                                   ec.get("sampling_steps", 10), device, t_ref, diag_sink=diags,
-                                                  n_constraints=n_con, t_min=val_t_min))
+                                                  n_constraints=n_con, t_min=val_t_min,
+                                                  bond_checks=bc_on, max_bond_dev=bc_dev, min_dist=bc_min_d))
                 if ec.get("rollout_steps_select"):  # longer rollouts used only for best_stable.pt
                     sel = validation_rollout(model, val_ds, ec.get("rollout_starts_select", ec.get("rollout_starts", 4)),
                                              ec["rollout_steps_select"], ec.get("sampling_steps", 10), device, t_ref,
-                                             diag_sink=diags, n_constraints=n_con, t_min=val_t_min)
+                                             diag_sink=diags, n_constraints=n_con, t_min=val_t_min,
+                                             bond_checks=bc_on, max_bond_dev=bc_dev, min_dist=bc_min_d)
                     metrics.update({"sel_" + key: value for key, value in sel.items()})
             for key, value in metrics.items():
                 if key != "step":

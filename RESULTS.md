@@ -27,10 +27,24 @@ Errors are relative unless marked Å; the temperature column shows the signed er
 | argon/B_S3a_seed1 (eval_step10000), step 10000 | flow | residual | 1 | 50 | 15 × 10000 | 15/15 | 89.2 / 94.9 (-6.0%) | not measured | not measured | not measured | 0.0246 | 0.000985 | 0.00621 | 0.113 | **fail** |
 | argon/B_S3a_seed1 (eval_step10000_cpu_3x1000), step 10000 | flow | residual | 1 | 50 | 3 × 1000 (CPU) | 3/3 | 91.3 / 94.0 (-2.9%) | -0.442 (gt -6.58e-05) | -0.026 | -0.0336 | 0.013 | 0.0119 | 0.0126 | 0.0415 | pass |
 | argon/B_S3a_seed1 (eval_step10000_csvr500), step 10000 | flow | residual | 1 | 50 | 15 × 10000 | 15/15 | 94.8 / 94.9 (-0.1%) | not measured | not measured | not measured | 0.0216 | 0.00853 | 0.012 | 0.0283 | pass |
+| argon/B_S3a_seed1 (eval_step10000_gpu_energy), step 10000 | flow | residual | 1 | 50 | 15 × 10000 | 15/15 | 89.4 / 94.9 (-5.8%) | -0.0298 (gt -6.58e-05) | -0.0496 | -0.0688 | 0.0271 | 0.00558 | 0.00495 | 0.099 | **fail** |
 | argon/B_S3a_seed2, step 32000 | flow | residual | 2 | 50 | 15 × 10000 | 0/15 | – / 94.9 (–) | not measured | not measured | not measured | – | – | – | – | – |
 | argon/B_S3a_seed3, step 12000 | flow | residual | 3 | 50 | 15 × 10000 | 15/15 | 92.2 / 94.9 (-2.9%) | not measured | not measured | not measured | 0.016 | 0.00671 | 0.0163 | 0.0644 | pass |
 | argon/B_S3a_seed4, step 10000 | flow | residual | 4 | 50 | 15 × 10000 | 15/15 | 92.6 / 94.9 (-2.4%) | not measured | not measured | not measured | 0.019 | 0.00288 | 0.00313 | 0.0256 | pass |
 | argon/B_S3a_seed5, step 14000 | flow | residual | 5 | 50 | 15 × 10000 | 15/15 | 82.3 / 94.9 (-13.3%) | not measured | not measured | not measured | 0.0267 | 0.026 | 0.0303 | 0.155 | **fail** |
+| argon/B_S3a_stable_ft, step 0 | flow | residual | 1 | 50 | 15 × 10000 | 15/15 | 110.5 / 94.9 (+16.4%) | +0.0909 (gt -6.58e-05) | +0.13 | +0.193 | 0.00489 | 0.0449 | 0.0186 | 0.223 | **fail** |
+| argon/distill_10to4_teacher, step 10000 | flow | residual | 1 | 50 | 15 × 10000 | 15/15 | 77.1 / 94.9 (-18.7%) | -0.0892 (gt -6.58e-05) | -0.16 | -0.219 | 0.0321 | 0.0426 | 0.0114 | 0.278 | **fail** |
+| argon/distill_1step, step 10000 | flow | residual | 1 | 50 | 15 × 10000 | 15/15 | 82.6 / 94.9 (-13.0%) | -0.0595 (gt -6.58e-05) | -0.108 | -0.155 | 0.0327 | 0.0215 | 0.00348 | 0.201 | **fail** |
+| argon/distill_2step, step 10000 | flow | residual | 1 | 50 | 15 × 10000 | 15/15 | 77.1 / 94.9 (-18.7%) | -0.0844 (gt -6.58e-05) | -0.158 | -0.222 | 0.0371 | 0.038 | 0.0109 | 0.28 | **fail** |
+| argon/distill_4step_teacher, step 10000 | flow | residual | 1 | 50 | 15 × 10000 | 15/15 | 118.9 / 94.9 (+25.3%) | +0.207 (gt -6.58e-05) | +0.19 | +0.298 | 0.0104 | 0.0606 | 0.0306 | 0.282 | **fail** |
+
+## Small-molecule model rollouts (vacuum)
+
+Evaluated by `scripts/evaluate_molecule.py` with covalent bond-rupture checks (`max_bond_dev = 0.5`, steric clash `min_dist = 0.5 Å` plus `equitraj.mdbench` `0.5 Å / 0.7 Å` stability), intramolecular `h(r)` integrated L1 error, Nyquist-bounded VDOS cosine similarity and L1 error, and alanine dipeptide Ramachandran `(φ, ψ)` Jensen-Shannon divergence.
+
+| Run | Head | Attention | Seed | Stride (fs) | Rollouts × steps | Not crashed | T model / truth (K) | Bond MAE (Å) | h(r) MAE | VDOS cosine | VDOS L1 | Ramachandran JS | Criteria |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| ala2/B_S3a_v1_bonds, step 14000 | flow | v1 | 1 | 20 | 15 × 10000 | 13/15 | 289.3 / 299.7 (-3.5%) | 0.00144 | 0.0605 | 0.832 | 0.272 | 0.0631 (gt 0.0281) | **fail** |
 
 ## Reading the `kinematics` and `energy` diagnostics (`metrics.json`)
 

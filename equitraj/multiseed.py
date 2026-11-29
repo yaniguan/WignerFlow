@@ -91,7 +91,20 @@ def physical_metrics(x, v, ds, box, ref):
 
 
 def evaluate_checkpoint(path, args):
-    model, cfg, ds, step = load_model(str(path.parent), path.name, torch.device(args.device), args.split, args.data_dir)
+    dev = torch.device(args.device)
+    model, cfg, ds, step = load_model(str(path.parent), path.name, dev, args.split, args.data_dir)
+    fast_pred = None
+    if dev.type == "cuda":
+        from equitraj.fast import FastRollout
+
+        fast_pred = FastRollout(
+            model,
+            sampling_steps=args.sampling_steps,
+            precision="fp32",
+            neighbor="verlet",
+            precompute_sh_cg=True,
+            sliding_spatial_cache=True,
+        )
     ref = reference(ds, args.steps)
     rows = []
     for i in range(args.starts):
@@ -107,9 +120,11 @@ def evaluate_checkpoint(path, args):
             pos = torch.from_numpy(ref["x"][traj][s:s+cfg["k"]].copy())[None]
             vel = torch.from_numpy(ref["v"][traj][s:s+cfg["k"]].copy())[None]
             box = ds.boxes[traj][None] if ds.periodic else None
+            if fast_pred is not None:
+                fast_pred.reset_caches()
             out = rollout(model, pos, vel, ds.types, box, ds.masses, args.steps,
                           sampling_steps=args.sampling_steps, save_every=1,
-                          t_max=3 * ref["T"], t_min=ref["T"] / 3.0)
+                          t_max=3 * ref["T"], t_min=ref["T"] / 3.0, predictor=fast_pred)
             crash = int(out["crash_step"][0])
             row = {"start": i, "trajectory_id": int(ds.traj_ids[traj]), "model_frame": s, "saved_frame": s*ds.f,
                    "seed": actual_seed, "crash_fraction": float(crash >= 0),

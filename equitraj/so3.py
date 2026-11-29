@@ -55,6 +55,33 @@ def rotation_about_y(l, theta):
 
 
 _Y_TO_X = {}
+_DEGREE_INDEX = {}
+_CG_CACHE = {}
+
+
+def degree_index(lmax, device):
+    """Cached long index tensor of length (lmax+1)^2 mapping component s -> degree l."""
+    dev = torch.device(device)
+    key = (int(lmax), dev)
+    if key not in _DEGREE_INDEX:
+        idx = [l for l in range(int(lmax) + 1) for _ in range(2 * l + 1)]
+        _DEGREE_INDEX[key] = torch.tensor(idx, dtype=torch.long, device=dev)
+    return _DEGREE_INDEX[key]
+
+
+def clebsch_gordan(l1, l2, l3, dtype, device):
+    """Cached real O(3) Clebsch-Gordan tensor C^{(l1, l2 -> l3)} computed in float64."""
+    dev = torch.device(device)
+    key = (int(l1), int(l2), int(l3), dtype, dev)
+    if key not in _CG_CACHE:
+        prev = torch.get_default_dtype()
+        torch.set_default_dtype(torch.float64)
+        try:
+            cg = o3.wigner_3j(int(l1), int(l2), int(l3)) * ((2 * int(l3) + 1) ** 0.5)
+        finally:
+            torch.set_default_dtype(prev)
+        _CG_CACHE[key] = cg.to(dtype=dtype, device=dev).contiguous()
+    return _CG_CACHE[key]
 
 
 def y_to_x(l, dtype, device):
@@ -64,7 +91,8 @@ def y_to_x(l, dtype, device):
     e3nn's Irrep.D_from_matrix builds its generator tables in torch.get_default_dtype(), so compute the
     constant change-of-basis matrix under float64 before casting to `dtype`.
     """
-    key = (l, dtype, device)
+    dev = torch.device(device)
+    key = (l, dtype, dev)
     if key not in _Y_TO_X:
         prev = torch.get_default_dtype()
         torch.set_default_dtype(torch.float64)
@@ -74,8 +102,53 @@ def y_to_x(l, dtype, device):
             d_mat = irrep.D_from_matrix(m)
         finally:
             torch.set_default_dtype(prev)
-        _Y_TO_X[key] = d_mat.to(dtype=dtype, device=device)
+        _Y_TO_X[key] = d_mat.to(dtype=dtype, device=dev)
     return _Y_TO_X[key]
+
+
+def _work_dtype(dtype):
+    return torch.float64 if dtype == torch.float64 else torch.float32
+
+
+def edge_wigner_blocks(vec, lmax):
+    """Compute per-degree Wigner-D blocks (D_1, ..., D_lmax) and m=0 spherical harmonics sh_m0 (E, S).
+
+    Skips allocating off-diagonal zeros in (E, S, S) and runs in at least float32 even under autocast.
+    sh_m0[:, l^2:(l+1)^2] holds column index l (m=0) of D_l, i.e. sqrt(4*pi/(2l+1)) * Y_{l,m}(vec/|vec|).
+    """
+    wdtype = _work_dtype(vec.dtype)
+    with torch.autocast(device_type=vec.device.type, enabled=False):
+        v = vec.to(wdtype)
+        alpha, beta = edge_angles(v)
+        e = v.shape[0]
+        s = n_components(lmax)
+        sh_m0 = torch.empty((e, s), dtype=wdtype, device=v.device)
+        sh_m0[:, 0] = 1.0
+        blocks = []
+        for l in range(1, lmax + 1):
+            a, b = l * l, (l + 1) * (l + 1)
+            j = y_to_x(l, wdtype, v.device)
+            rx = j @ rotation_about_y(l, beta) @ j.T
+            dl = (rotation_about_y(l, alpha) @ rx).contiguous()
+            blocks.append(dl)
+            sh_m0[:, a:b] = dl[:, :, l]
+    return tuple(blocks), sh_m0
+
+
+def blocks_from_dense_wigner(d, lmax):
+    """Extract compact (blocks, sh_m0) views from an existing dense (E, S, S) Wigner-D tensor."""
+    wdtype = _work_dtype(d.dtype)
+    dw = d.to(wdtype)
+    e, s, _ = dw.shape
+    sh_m0 = torch.empty((e, s), dtype=wdtype, device=dw.device)
+    sh_m0[:, 0] = 1.0
+    blocks = []
+    for l in range(1, lmax + 1):
+        a, b = l * l, (l + 1) * (l + 1)
+        dl = dw[:, a:b, a:b].contiguous()
+        blocks.append(dl)
+        sh_m0[:, a:b] = dl[:, :, l]
+    return tuple(blocks), sh_m0
 
 
 def edge_wigner(vec, lmax):
@@ -84,26 +157,65 @@ def edge_wigner(vec, lmax):
     to_edge_frame(x) = D^T x  puts the edge along +y;  from_edge_frame(y) = D y  undoes it.
     Built from explicit rotations about y (no matrix exponentials), so it is fast on GPU.
     """
-    alpha, beta = edge_angles(vec)
-    s = n_components(lmax)
-    d = torch.zeros(vec.shape[0], s, s, dtype=vec.dtype, device=vec.device)
-    d[:, 0, 0] = 1.0  # l = 0 is invariant
-    for l in range(1, lmax + 1):
-        a, b = l * l, (l + 1) * (l + 1)
-        j = y_to_x(l, vec.dtype, vec.device)
-        rx = j @ rotation_about_y(l, beta) @ j.T
-        d[:, a:b, a:b] = rotation_about_y(l, alpha) @ rx
-    return d
+    wdtype = _work_dtype(vec.dtype)
+    with torch.autocast(device_type=vec.device.type, enabled=False):
+        v = vec.to(wdtype)
+        alpha, beta = edge_angles(v)
+        s = n_components(lmax)
+        d = torch.zeros(v.shape[0], s, s, dtype=wdtype, device=v.device)
+        d[:, 0, 0] = 1.0  # l = 0 is invariant
+        for l in range(1, lmax + 1):
+            a, b = l * l, (l + 1) * (l + 1)
+            j = y_to_x(l, wdtype, v.device)
+            rx = j @ rotation_about_y(l, beta) @ j.T
+            d[:, a:b, a:b] = rotation_about_y(l, alpha) @ rx
+    return d.to(vec.dtype) if vec.dtype == torch.float64 else d
+
+
+def to_edge_frame_blocks(blocks, x):
+    """Block-diagonal global -> edge frame rotation in FP32/FP64 without zero-block FLOPs."""
+    if x.shape[0] == 0 or not blocks:
+        return x
+    wdtype = _work_dtype(x.dtype)
+    with torch.autocast(device_type=x.device.type, enabled=False):
+        xw = x.to(wdtype)
+        parts = [xw[:, 0:1, :]]
+        for l_idx, dl in enumerate(blocks, start=1):
+            a, b = l_idx * l_idx, (l_idx + 1) * (l_idx + 1)
+            parts.append(torch.bmm(dl.to(wdtype).transpose(1, 2), xw[:, a:b, :]))
+        out = torch.cat(parts, dim=1)
+    return out.to(x.dtype) if x.dtype == torch.float64 else out
+
+
+def from_edge_frame_blocks(blocks, y):
+    """Block-diagonal edge -> global frame rotation in FP32/FP64 without zero-block FLOPs."""
+    if y.shape[0] == 0 or not blocks:
+        return y
+    wdtype = _work_dtype(y.dtype)
+    with torch.autocast(device_type=y.device.type, enabled=False):
+        yw = y.to(wdtype)
+        parts = [yw[:, 0:1, :]]
+        for l_idx, dl in enumerate(blocks, start=1):
+            a, b = l_idx * l_idx, (l_idx + 1) * (l_idx + 1)
+            parts.append(torch.bmm(dl.to(wdtype), yw[:, a:b, :]))
+        out = torch.cat(parts, dim=1)
+    return out.to(y.dtype) if y.dtype == torch.float64 else out
 
 
 def to_edge_frame(d, x):
     """x: (E, S, C) in the global frame -> edge frame."""
-    return torch.einsum("eij,eic->ejc", d, x)
+    wdtype = _work_dtype(x.dtype)
+    with torch.autocast(device_type=x.device.type, enabled=False):
+        out = torch.einsum("eij,eic->ejc", d.to(wdtype), x.to(wdtype))
+    return out.to(x.dtype) if x.dtype == torch.float64 else out
 
 
 def from_edge_frame(d, y):
     """y: (E, S, C) in the edge frame -> global frame."""
-    return torch.einsum("eij,ejc->eic", d, y)
+    wdtype = _work_dtype(y.dtype)
+    with torch.autocast(device_type=y.device.type, enabled=False):
+        out = torch.einsum("eij,ejc->eic", d.to(wdtype), y.to(wdtype))
+    return out.to(y.dtype) if y.dtype == torch.float64 else out
 
 
 def rotate(x, rotation, lmax):

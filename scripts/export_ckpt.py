@@ -86,7 +86,13 @@ def main():
         "demo": {"pos": pos[:k].clone(), "vel": vel[:k].clone(), "box": box.clone() if ds.periodic else None},
         "reference": reference_stats(ds, k),
     }
-    if getattr(ds, "particle_metadata", None) is not None:
+    if not ds.periodic and ds.bonds is None and int(model_cfg.get("max_bond_hops", 0)) > 0:
+        from equitraj.train import infer_vacuum_bonds_and_r0
+
+        inf_bonds, _ = infer_vacuum_bonds_and_r0(ds)
+        if inf_bonds is not None and len(inf_bonds) > 0:
+            ds.bonds = inf_bonds
+    if getattr(ds, "particle_metadata", None) is not None or ds.bonds is not None:
         payload["chemistry"] = {
             "charges": None if ds.charges is None else ds.charges.cpu(),
             "ff_types": None if ds.ff_types is None else ds.ff_types.cpu(),
