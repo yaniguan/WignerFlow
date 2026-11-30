@@ -96,6 +96,8 @@ def main(argv=None):
     ap.add_argument("--threads", type=int, default=None, help="explicit PyTorch CPU thread count")
     ap.add_argument("--min_dist_A", type=float, default=None,
                     help="overlap crash threshold in A (default: 0.75 x data contact distance for periodic systems, 0.5 otherwise)")
+    ap.add_argument("--attention-version", dest="attention_version", choices=["v0", "v1"], default=None,
+                    help="attention mode for checkpoints without an attention_version field")
     args = ap.parse_args(argv)
     if args.run is None and not os.path.isfile(args.ckpt):
         ap.error("--run is required unless --ckpt points to an existing checkpoint file")
@@ -107,7 +109,8 @@ def main(argv=None):
     out_dir = args.out or default_out
     os.makedirs(os.path.join(out_dir, "figs"), exist_ok=True)
 
-    model, cfg, ds, step = load_model(args.run, args.ckpt, device, args.split, args.data_dir)
+    model, cfg, ds, step = load_model(args.run, args.ckpt, device, args.split, args.data_dir,
+                                      attention_version=args.attention_version)
     k, f, dt = cfg["k"], ds.f, ds.stride_fs
     n_atoms = len(ds.types)
     is_ff = cfg.get("kind") == "ff"

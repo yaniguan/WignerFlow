@@ -21,7 +21,7 @@ def first_zero(t, c):
     return float(t[i - 1] + (t[i] - t[i - 1]) * c[i - 1] / (c[i - 1] - c[i]))
 
 
-def load_model(run_dir, ckpt, device, split="test", data_dir=None):
+def load_model(run_dir, ckpt, device, split="test", data_dir=None, attention_version=None):
     if run_dir is None or (os.path.isabs(ckpt) or os.path.isfile(ckpt)):
         ckpt_path = ckpt if (run_dir is None or os.path.isfile(ckpt)) else os.path.join(run_dir, ckpt)
     else:
@@ -42,8 +42,10 @@ def load_model(run_dir, ckpt, device, split="test", data_dir=None):
         raise ValueError("Dataset stride does not match released checkpoint")
     model_cfg = dict(cfg["model"])
     if model_cfg.get("arch", "equi") != "plain":
-        attn_ver = resolve_attention_version(ck, source=ckpt_path)
-        model_cfg.setdefault("attention_version", attn_ver)
+        if attention_version is not None:
+            model_cfg["attention_version"] = resolve_attention_version(ck, source=ckpt_path, override=attention_version)
+        elif "attention_version" not in model_cfg:
+            model_cfg["attention_version"] = resolve_attention_version(ck, source=ckpt_path)
     if model_cfg.get("n_ff_types") == "auto":
         model_cfg["n_ff_types"] = 0 if ds.ff_type_names is None else len(ds.ff_type_names)
     prev_dtype = torch.get_default_dtype()

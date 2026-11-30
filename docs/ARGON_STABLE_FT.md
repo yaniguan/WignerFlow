@@ -1,5 +1,11 @@
 # Argon full-data run (argon_full_oct29): diagnosis and stable fine-tune
 
+> **Attention mode.** The training snapshots in this run (including `B_S3a_smooth_seed1/snapshots/*` and the
+> stable fine-tune snapshots) were trained with v1 attention. Snapshots saved before 2026-11-18 do not store an
+> `attention_version` field, so pass `--attention-version v1` to `scripts/evaluate.py`,
+> `scripts/select_checkpoint.py` and `scripts/rank_snapshots.py` when you load them. The exported
+> `argon_flow_v1_stable_ft_release.pt` already stores `attention_version="v1"`.
+
 ## What the A100 run measured (Drive `WignerFlow_runs/argon_full_oct29/train/log.jsonl`, `training.log`)
 
 Config `B_S3a_seed1` (batch 8, LR 3e-4 cosine over 40k, grad clip 1.0, truncated unroll 1 → 2 at 10k → 4 at 20k,

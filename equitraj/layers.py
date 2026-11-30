@@ -32,6 +32,15 @@ _WARNED_LEGACY_ATTENTION = set()
 _V1_CHECKPOINT_SHA256 = {
     "ff3d4cf1552e1ae4a6851c661adbe7007f292e32c5392b5518e1f81837e8717f",  # argon_flow_v1_cpu_reduced.pt
 }
+# SHA-256 of committed files trained and released with v0 attention and no attention_version field
+_V0_CHECKPOINT_SHA256 = {
+    "4c8e035ee177bb8ad7d9abe45a95d047b5e5d49996ad8a38bff9ae9619ec3372",  # argon_flow_v0.pt
+}
+ATTENTION_VERSION_ENV = "WIGNERFLOW_ATTENTION_VERSION"
+
+
+class MissingAttentionVersion(ValueError):
+    """A training checkpoint has no attention_version field and no override was given."""
 
 
 def _file_sha256(path):
@@ -67,19 +76,51 @@ def check_attention_version(ck, source=None):
     return msg
 
 
-def resolve_attention_version(ck, source=None):
+def resolve_attention_version(ck, source=None, override=None):
     """Resolve the GraphAttention mode ('v0' or 'v1') for a checkpoint dictionary.
 
-    - Explicit 'v0' or 'v1' returns that mode with no warning.
-    - Missing field returns 'v1' if `source` matches _V1_CHECKPOINT_SHA256, else 'v0' (no warning).
+    - `override` (or the WIGNERFLOW_ATTENTION_VERSION env var) wins when given.
+    - Explicit 'v0' or 'v1' in the checkpoint returns that mode with no warning.
+    - Missing field: files listed in _V1_CHECKPOINT_SHA256 / _V0_CHECKPOINT_SHA256 resolve
+      to that mode. Training checkpoints (they carry `cfg`) raise MissingAttentionVersion,
+      because snapshots saved between 2026-10-29 and 2026-11-18 were trained with v1
+      attention but do not store the field. Other field-less files fall back to 'v0'
+      with a one-time warning.
     - Unknown values warn once via check_attention_version() and fall back to ATTENTION_VERSION ('v1').
     """
+    if override is None:
+        override = os.environ.get(ATTENTION_VERSION_ENV) or None
+    if override is not None:
+        if override not in VALID_ATTENTION_VERSIONS:
+            raise ValueError(
+                f"attention_version override must be one of {VALID_ATTENTION_VERSIONS}, got {override!r}"
+            )
+        return override
     ver = ck.get("attention_version")
     if ver is None and isinstance(ck.get("cfg"), dict):
         ver = ck["cfg"].get("model", {}).get("attention_version")
     if ver is None:
-        known_v1 = source is not None and os.path.isfile(source) and _file_sha256(source) in _V1_CHECKPOINT_SHA256
-        return "v1" if known_v1 else "v0"
+        sha = _file_sha256(source) if source is not None and os.path.isfile(source) else None
+        if sha in _V1_CHECKPOINT_SHA256:
+            return "v1"
+        if sha in _V0_CHECKPOINT_SHA256:
+            return "v0"
+        label = os.path.basename(str(source)) if source else "checkpoint"
+        if isinstance(ck.get("cfg"), dict):
+            raise MissingAttentionVersion(
+                f"{label} is a training checkpoint without an attention_version field. "
+                "Snapshots saved between 2026-10-29 and 2026-11-18 used v1 attention; older ones used v0. "
+                f"Pass --attention-version v0|v1 (or set {ATTENTION_VERSION_ENV})."
+            )
+        if label not in _WARNED_LEGACY_ATTENTION:
+            _WARNED_LEGACY_ATTENTION.add(label)
+            print(
+                f"WARNING: {label} has no attention_version field and is not a known release file; "
+                "using 'v0'. Pass --attention-version to choose.",
+                file=sys.stderr,
+                flush=True,
+            )
+        return "v0"
     if ver in VALID_ATTENTION_VERSIONS:
         return ver
     check_attention_version(ck, source=source)
