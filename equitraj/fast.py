@@ -13,7 +13,9 @@ import torch
 import torch.nn as nn
 
 from equitraj import so3
+from equitraj.layers import cached_radial_cutoff
 from equitraj.neighbors import VerletList, brute_force, cell_list
+from equitraj.verlet_cache import BatchedVerletSkinNeighborList, VerletSkinNeighborList
 
 
 class Int8DynamicLinear(nn.Module):
@@ -223,6 +225,7 @@ class FastRollout:
         sampler="euler",
         precompute_sh_cg=True,
         sliding_spatial_cache=False,
+        copy_model=True,
     ):
         if precision not in {"fp32", "bf16", "fp8", "int8"} or sampling_steps < 1:
             raise ValueError("invalid precision or sampling_steps")
@@ -232,7 +235,8 @@ class FastRollout:
             raise ValueError("neighbor must be brute, cell or verlet")
         if compile_mode not in {"default", "reduce-overhead", "max-autotune"}:
             raise ValueError("invalid compile mode")
-        self.model = copy.deepcopy(model).float().eval()
+        need_copy = bool(copy_model) or precision in {"int8", "fp8"}
+        self.model = (copy.deepcopy(model).float().eval() if need_copy else model.float().eval())
         self.sampling_steps, self.precision, self.sampler = sampling_steps, precision, sampler
         self.neighbor, self.skin, self.rebuild_every = neighbor, skin, rebuild_every
         if cuda_graphs and getattr(self.model, "geometry_aware", False):
@@ -253,7 +257,14 @@ class FastRollout:
             and getattr(self.model, "use_velocity", True)
         )
         self._lists = {}
+        self._frontier_verlet = (
+            BatchedVerletSkinNeighborList(self.model.cutoff, self.skin, self.rebuild_every)
+            if self.neighbor == "verlet"
+            else None
+        )
         self._sliding_state = None
+        self._step_buffers = {}
+        self._tau_cache = {}
         self._capture = None
         self._compiled = None
         self._compiled_denoiser = None
@@ -297,25 +308,53 @@ class FastRollout:
     def reset_caches(self):
         """Clear Verlet neighbor lists and any sliding spatial context state."""
         self._lists.clear()
+        if self._frontier_verlet is not None:
+            self._frontier_verlet.reset()
         self._sliding_state = None
+
+    def neighbor_stats(self) -> dict:
+        """Aggregate Verlet skin neighbor-list rebuild and cache-hit statistics."""
+        rebuilds = sum(getattr(nl, "rebuilds", 0) for nl in self._lists.values())
+        calls = sum(getattr(nl, "calls", 0) for nl in self._lists.values())
+        hits = sum(getattr(nl, "cache_hits", 0) for nl in self._lists.values())
+        if self._frontier_verlet is not None:
+            rebuilds += self._frontier_verlet.rebuilds
+            calls += self._frontier_verlet.calls
+            hits += self._frontier_verlet.cache_hits
+        return {
+            "rebuilds": int(rebuilds),
+            "calls": int(calls),
+            "cache_hits": int(hits),
+            "rebuild_fraction": (rebuilds / calls) if calls > 0 else 0.0,
+            "skip_fraction": (hits / calls) if calls > 0 else 0.0,
+        }
 
     def _single_or_multi_graph(self, frames, boxes, keys):
         n = frames.shape[1]
-        src, dst, vec = [], [], []
+        src, dst, vec, dist_parts = [], [], [], []
+        have_all_dists = True
         for f, key in enumerate(keys):
             box = None if boxes is None else boxes[f]
             if key in self._step_pairs:
-                s, d, v = self._step_pairs[key]
+                s, d, v, di = self._step_pairs[key]
             elif self.neighbor == "verlet":
-                nl = self._lists.setdefault(key, VerletList(self.model.cutoff, self.skin, self.rebuild_every))
-                s, d, v = nl(frames[f], box)
+                nl = self._lists.setdefault(
+                    key, VerletSkinNeighborList(self.model.cutoff, self.skin, self.rebuild_every)
+                )
+                s, d, v, di = nl.query_with_dist(frames[f], box)
             else:
                 fn = brute_force if self.neighbor == "brute" else cell_list
                 s, d, v = fn(frames[f], box, self.model.cutoff)
-            self._step_pairs[key] = (s, d, v)
+                di = None
+                have_all_dists = False
+            self._step_pairs[key] = (s, d, v, di)
             src.append(s + f * n)
             dst.append(d + f * n)
             vec.append(v)
+            if di is not None:
+                dist_parts.append(di)
+            else:
+                have_all_dists = False
         s, d, v = torch.cat(src), torch.cat(dst), torch.cat(vec)
         count = s.numel()
         if self.cuda_graphs:
@@ -328,12 +367,16 @@ class FastRollout:
             dummy = v.new_zeros(pad, 3)
             dummy[:, 1] = self.model.cutoff
             v = torch.cat((v, dummy))
+            have_all_dists = False
         mask = torch.arange(s.numel(), device=s.device) < count
-        dist = torch.linalg.norm(v, dim=-1)
-        dist = torch.where(mask, dist, dist.new_full((), self.model.cutoff))
+        dist = torch.cat(dist_parts) if have_all_dists else torch.linalg.norm(v, dim=-1)
+        if self.cuda_graphs:
+            dist = torch.where(mask, dist, dist.new_full((), self.model.cutoff))
         if self.precompute_sh_cg and not self.cuda_graphs:
             w_blocks, sh_m0 = so3.edge_wigner_blocks(v, self.model.lmax)
-            return dict(src=s, dst=d, vec=v, dist=dist, mask=mask, wigner_blocks=w_blocks, sh_m0=sh_m0)
+            out = dict(src=s, dst=d, vec=v, dist=dist, mask=mask, wigner_blocks=w_blocks, sh_m0=sh_m0)
+            cached_radial_cutoff(out, dist, self.model.cutoff, self.model.n_rbf)
+            return out
         wigner = so3.edge_wigner(v, self.model.lmax)
         out = dict(src=s, dst=d, vec=v, dist=dist, mask=mask, wigner=wigner)
         if self.precompute_sh_cg:
@@ -343,6 +386,30 @@ class FastRollout:
         else:
             out["_disable_radial_cache"] = True
         return out
+
+    def _batched_frame_graph(self, frame_pos, box, *, use_frontier_verlet: bool):
+        """Build a multi-replica frame graph `(R, N, 3)` without per-replica Python loops on cached steps."""
+        r, n, _ = frame_pos.shape
+        if use_frontier_verlet and self._frontier_verlet is not None:
+            s, d, v, dist = self._frontier_verlet.query_with_dist(frame_pos, box)
+        else:
+            fn = brute_force if self.neighbor != "cell" else cell_list
+            srcs, dsts, vecs = [], [], []
+            for a in range(r):
+                bx_a = None if box is None else (box[a] if box.ndim == 3 else box)
+                sa, da, va = fn(frame_pos[a], bx_a, self.model.cutoff)
+                srcs.append(sa + a * n)
+                dsts.append(da + a * n)
+                vecs.append(va)
+            s, d, v = torch.cat(srcs), torch.cat(dsts), torch.cat(vecs)
+            dist = torch.linalg.norm(v, dim=-1)
+        if self.precompute_sh_cg:
+            w_blocks, sh_m0 = so3.edge_wigner_blocks(v, self.model.lmax)
+            out = dict(src=s, dst=d, vec=v, dist=dist, wigner_blocks=w_blocks, sh_m0=sh_m0)
+            cached_radial_cutoff(out, dist, self.model.cutoff, self.model.n_rbf)
+            return out
+        wigner = so3.edge_wigner(v, self.model.lmax)
+        return dict(src=s, dst=d, vec=v, dist=dist, wigner=wigner, _disable_radial_cache=True)
 
     def _graph(self, frames, boxes, keys):
         return self._single_or_multi_graph(frames, boxes, keys)
@@ -375,82 +442,150 @@ class FastRollout:
             out["sh_m0"] = torch.cat([g["sh_m0"] for g in graphs], dim=0)
         if all("wigner" in g for g in graphs):
             out["wigner"] = torch.cat([g["wigner"] for g in graphs], dim=0)
+        if all("_radial_cache" in g for g in graphs):
+            shared_keys = set(graphs[0]["_radial_cache"].keys())
+            for g in graphs[1:]:
+                shared_keys &= set(g["_radial_cache"].keys())
+            if shared_keys:
+                out["_radial_cache"] = {
+                    rk: tuple(torch.cat([g["_radial_cache"][rk][ti] for g in graphs], dim=0) for ti in range(3))
+                    for rk in shared_keys
+                }
         return out
 
-    def _predict_sliding(self, pos, vel, types, box, masses, n_steps, noise):
-        """Autoregressive fast path: reuses cached graphs and spatial features across sliding frames."""
+    def _get_sliding_buffers(self, r: int, k: int, n: int, types: torch.Tensor, dtype: torch.dtype, device: torch.device):
+        inf_mode = torch.is_inference_mode_enabled()
+        key = (r, k, n, dtype, device, inf_mode)
+        buf = self._step_buffers.get(key)
+        if buf is None:
+            m = self.model
+            rn = r * n
+            t2 = types.repeat(2 * r)
+            tk = types.repeat(k * r)
+            buf = {
+                "t2": t2,
+                "tk": tk,
+                "inv_v_std_t2": (1.0 / m.v_std[t2][:, None]).to(dtype),
+                "inv_dx_std_t2": (1.0 / m.dx_std[t2][:, None]).to(dtype),
+                "inv_v_std_tk": (1.0 / m.v_std[tk][:, None]).to(dtype),
+                "inv_dx_std_tk": (1.0 / m.dx_std[tk][:, None]).to(dtype),
+                "v2_buf": torch.empty((2 * rn, 3), dtype=dtype, device=device),
+                "d2_buf": torch.zeros((2 * rn, 3), dtype=dtype, device=device),
+            }
+            self._step_buffers[key] = buf
+        return buf
+
+    def _get_tau_steps(self, n_steps: int, rn: int, dtype: torch.dtype, device: torch.device):
+        use_scalar = self._compiled_denoiser is None
+        key = (n_steps, self.sampler, 1 if use_scalar else rn, dtype, device)
+        taus = self._tau_cache.get(key)
+        if taus is None:
+            dt = 1.0 / n_steps
+            sz = 1 if use_scalar else rn
+            if self.sampler == "euler":
+                taus = tuple((torch.full((sz,), i * dt, dtype=dtype, device=device), None) for i in range(n_steps))
+            else:
+                taus = tuple(
+                    (
+                        torch.full((sz,), i * dt, dtype=dtype, device=device),
+                        torch.full((sz,), (i + 1) * dt, dtype=dtype, device=device),
+                    )
+                    for i in range(n_steps)
+                )
+            self._tau_cache[key] = taus
+        return taus
+
+    def _predict_sliding(self, pos, vel, types, box, masses, n_steps, noise, *, _trusted_slide=False):
+        """Autoregressive fast path: reuses Verlet skin neighbor cache and spatial features across sliding frames."""
         from equitraj.model import remove_com
 
         m = self.model
         r, k, n, _ = pos.shape
         rn = r * n
-        disp = torch.zeros_like(pos)
-        disp[:, 1:] = pos[:, 1:] - pos[:, :-1]
+        buf = self._get_sliding_buffers(r, k, n, types, pos.dtype, pos.device)
 
         st = self._sliding_state
-        can_slide = (
-            st is not None
-            and st["pos"].shape == pos.shape
-            and ((box is None and st["box"] is None) or (box is not None and st["box"] is not None and torch.equal(box, st["box"])))
-            and torch.equal(pos[:, :-1], st["pos"][:, 1:])
-            and torch.equal(vel[:, :-1], st["vel"][:, 1:])
-        )
+        if _trusted_slide and st is not None:
+            can_slide = True
+        else:
+            can_slide = (
+                st is not None
+                and st["pos"] is not None
+                and st["pos"].shape == pos.shape
+                and (
+                    (box is None and st["box"] is None)
+                    or (box is not None and st["box"] is not None and torch.equal(box, st["box"]))
+                )
+                and torch.equal(pos[:, :-1], st["pos"][:, 1:])
+                and torch.equal(vel[:, :-1], st["vel"][:, 1:])
+            )
 
         with self._autocast(pos.device):
             if can_slide:
-                # Shift frame graphs: old [1..k-1] become new [0..k-2]; only newest frame k-1 builds a graph.
-                frame_graphs = list(st["graphs"][1:])
-                nl_slots = list(st["nl_slots"][1:]) + [st["next_slot"]]
-                next_slot = st["next_slot"] + 1
-                self._step_pairs = {}
-                g_new = self._single_or_multi_graph(
-                    pos[:, -1], box, [(a, nl_slots[-1]) for a in range(r)]
-                )
-                frame_graphs.append(g_new)
+                # Shift frame graphs: old [1..k-1] become new [0..k-2]; only newest frame k-1 queries Verlet skin cache.
+                g_new = self._batched_frame_graph(pos[:, -1], box, use_frontier_verlet=True)
+                frame_graphs = [*st["graphs"][1:], g_new]
 
                 # Batch Frame 0 (disp=0) and newest Frame k-1 into a single 2-frame spatial pass;
                 # middle frames 1..k-2 reuse previous step's spatial features [2..k-1] directly.
                 g_pair = self._concat_frame_graphs([frame_graphs[0], g_new], rn)
-                t2 = types.repeat(2 * r)
-                v2 = torch.cat([vel[:, 0].reshape(rn, 3), vel[:, -1].reshape(rn, 3)], dim=0) / m.v_std[t2][:, None]
-                d2 = torch.cat(
-                    [torch.zeros((rn, 3), dtype=disp.dtype, device=disp.device), disp[:, -1].reshape(rn, 3)],
-                    dim=0,
-                ) / m.dx_std[t2][:, None]
-                h2 = m.embed(t2, v2, d2, g_pair, 2 * rn)
+                v2 = buf["v2_buf"]
+                v2[:rn].copy_(vel[:, 0].reshape(rn, 3))
+                v2[rn:].copy_(vel[:, -1].reshape(rn, 3))
+                v2.mul_(buf["inv_v_std_t2"])
+
+                d2 = buf["d2_buf"]
+                d2[:rn].zero_()
+                torch.sub(pos[:, -1], pos[:, -2], out=d2[rn:].view(r, n, 3))
+                d2[rn:].mul_(buf["inv_dx_std_t2"][rn:])
+
+                h2 = m.embed(buf["t2"], v2, d2, g_pair, 2 * rn)
                 for blk in m.spatial:
                     h2 = blk(h2, g_pair)
                 h2 = h2.view(2, r, n, *h2.shape[1:])
                 spatial_h = [h2[0], *st["spatial_h"][2:], h2[1]]
             else:
                 self._lists.clear()
-                nl_slots = list(range(k))
-                next_slot = k
+                if self._frontier_verlet is not None:
+                    self._frontier_verlet.reset()
                 frame_graphs = []
-                self._step_pairs = {}
-                for f in range(k):
-                    frame_graphs.append(
-                        self._single_or_multi_graph(pos[:, f], box, [(a, nl_slots[f]) for a in range(r)])
-                    )
+                for f in range(k - 1):
+                    frame_graphs.append(self._batched_frame_graph(pos[:, f], box, use_frontier_verlet=False))
+                frame_graphs.append(self._batched_frame_graph(pos[:, k - 1], box, use_frontier_verlet=True))
+
                 g_all = self._concat_frame_graphs(frame_graphs, rn)
-                tk = types.repeat(k * r)
-                vk = vel.transpose(0, 1).reshape(k * rn, 3) / m.v_std[tk][:, None]
-                dk = disp.transpose(0, 1).reshape(k * rn, 3) / m.dx_std[tk][:, None]
-                hk = m.embed(tk, vk, dk, g_all, k * rn)
+                disp = torch.zeros_like(pos)
+                disp[:, 1:] = pos[:, 1:] - pos[:, :-1]
+                vk = vel.transpose(0, 1).reshape(k * rn, 3) * buf["inv_v_std_tk"]
+                dk = disp.transpose(0, 1).reshape(k * rn, 3) * buf["inv_dx_std_tk"]
+                hk = m.embed(buf["tk"], vk, dk, g_all, k * rn)
                 for blk in m.spatial:
                     hk = blk(hk, g_all)
                 hk = hk.view(k, r, n, *hk.shape[1:])
                 spatial_h = [hk[f] for f in range(k)]
 
-            self._sliding_state = {
-                "pos": pos.detach().clone(),
-                "vel": vel.detach().clone(),
-                "box": None if box is None else box.detach().clone(),
-                "graphs": frame_graphs,
-                "spatial_h": [h.detach() for h in spatial_h],
-                "nl_slots": nl_slots,
-                "next_slot": next_slot,
-            }
+            if _trusted_slide:
+                if st is None:
+                    self._sliding_state = {
+                        "pos": None,
+                        "vel": None,
+                        "box": None,
+                        "graphs": frame_graphs,
+                        "spatial_h": [h.detach() for h in spatial_h],
+                    }
+                else:
+                    st["pos"] = None
+                    st["vel"] = None
+                    st["graphs"] = frame_graphs
+                    st["spatial_h"] = [h.detach() for h in spatial_h]
+            else:
+                self._sliding_state = {
+                    "pos": pos.detach().clone(),
+                    "vel": vel.detach().clone(),
+                    "box": None if box is None else box.detach().clone(),
+                    "graphs": frame_graphs,
+                    "spatial_h": [h.detach() for h in spatial_h],
+                }
 
             graph_last = frame_graphs[-1]
             cond = m.temporal(torch.stack(spatial_h, dim=1)).reshape(rn, *spatial_h[0].shape[2:])
@@ -460,14 +595,13 @@ class FastRollout:
             y = m.com_free_noise(r, types, masses, like=cond) if noise is None else noise.to(cond.dtype)
             den_fn = m.denoiser if self._compiled_denoiser is None else self._compiled_denoiser
             dt = 1.0 / n_steps
-            for i in range(n_steps):
-                tau0 = torch.full((rn,), i * dt, dtype=cond.dtype, device=cond.device)
+            taus = self._get_tau_steps(n_steps, rn, cond.dtype, cond.device)
+            for tau0, tau1 in taus:
                 v0 = den_fn(cond, graph_last, y, tau0)
                 if self.sampler == "euler":
                     y = y + dt * v0
                 else:
                     y_pred = y + dt * v0
-                    tau1 = torch.full((rn,), (i + 1) * dt, dtype=cond.dtype, device=cond.device)
                     v1 = den_fn(cond, graph_last, y_pred, tau1)
                     y = y + 0.5 * dt * (v0 + v1)
 
@@ -495,25 +629,49 @@ class FastRollout:
                 return self._eager(args)
             raise
 
-    @torch.no_grad()
-    def predict(self, pos, vel, types, box, masses, noise=None, n_steps=None):
+    def predict(self, pos, vel, types, box, masses, noise=None, n_steps=None, *, _trusted_slide=False):
+        if self.effective_precision == "fp8":
+            with torch.no_grad():
+                return self._predict_impl(
+                    pos, vel, types, box, masses, noise=noise, n_steps=n_steps, _trusted_slide=_trusted_slide
+                )
+        outer_inf = torch.is_inference_mode_enabled()
+        with torch.inference_mode():
+            dx, vn = self._predict_impl(
+                pos, vel, types, box, masses, noise=noise, n_steps=n_steps, _trusted_slide=_trusted_slide
+            )
+        if outer_inf:
+            return dx, vn
+        return dx.clone(), vn.clone()
+
+    def _predict_impl(self, pos, vel, types, box, masses, noise=None, n_steps=None, *, _trusted_slide=False):
         dev = next(self.model.parameters()).device
-        pos, vel = pos.to(dev, torch.float32), vel.to(dev, torch.float32)
-        types, masses = types.to(dev), masses.to(dev)
-        if box is not None:
+        if pos.device != dev or pos.dtype != torch.float32:
+            pos = pos.to(dev, torch.float32)
+        if vel.device != dev or vel.dtype != torch.float32:
+            vel = vel.to(dev, torch.float32)
+        if types.device != dev:
+            types = types.to(dev)
+        if masses.device != dev:
+            masses = masses.to(dev)
+        if box is not None and (box.device != dev or box.dtype != torch.float32):
             box = box.to(dev, torch.float32)
-        if noise is not None:
+        if noise is not None and (noise.device != dev or noise.dtype != torch.float32):
             noise = noise.to(dev, torch.float32)
         if n_steps is None:
             n_steps = self.sampling_steps
         if self.sliding_spatial_cache:
             try:
-                return self._predict_sliding(pos, vel, types, box, masses, n_steps, noise)
+                return self._predict_sliding(
+                    pos, vel, types, box, masses, n_steps, noise, _trusted_slide=_trusted_slide
+                )
             except Exception as exc:
                 if self._compiled_denoiser is not None:
                     warnings.warn(f"compiled denoiser failed; using eager: {exc}", RuntimeWarning)
                     self._compiled_denoiser = None
-                    return self._predict_sliding(pos, vel, types, box, masses, n_steps, noise)
+                    return self._predict_sliding(
+                        pos, vel, types, box, masses, n_steps, noise, _trusted_slide=_trusted_slide
+                    )
                 raise
         r, k, n, _ = pos.shape
         self._step_pairs = {}
@@ -590,27 +748,50 @@ class FastRollout:
         result["effective_precision"] = self.effective_precision
         return result
 
-    @torch.no_grad()
     def rollout(self, pos, vel, types, box, masses, n_steps, *, save_every=1):
         if n_steps < 1 or save_every < 1:
             raise ValueError("n_steps and save_every must be positive")
         dev = next(self.model.parameters()).device
-        x, v = pos.to(dev, torch.float64), vel.to(dev, torch.float32)
-        types, masses = types.to(dev), masses.to(dev)
-        box = None if box is None else box.to(dev)
-        xs, vs = [], []
-        for step in range(1, n_steps + 1):
-            dx, vn = self.predict(x, v, types, box, masses)
-            xn = x[:, -1] + dx.double()
-            x = torch.cat((x[:, 1:], xn[:, None]), 1)
-            v = torch.cat((v[:, 1:], vn[:, None]), 1)
-            if step % save_every == 0:
-                xs.append(xn.float().cpu())
-                vs.append(vn.cpu())
+        with torch.inference_mode():
+            x = pos.to(dev, torch.float64).clone()
+            x_f32 = x.to(torch.float32)
+            v = vel.to(dev, torch.float32).clone()
+            types_d = types.to(dev)
+            masses_d = masses.to(dev)
+            box_d = None if box is None else box.to(dev, torch.float32)
+            n_saved = n_steps // save_every
+            save_x = (
+                torch.empty((n_saved, x.shape[0], x.shape[2], 3), dtype=torch.float32, device="cpu")
+                if n_saved > 0
+                else None
+            )
+            save_v = (
+                torch.empty((n_saved, v.shape[0], v.shape[2], 3), dtype=torch.float32, device="cpu")
+                if n_saved > 0
+                else None
+            )
+            if self.sliding_spatial_cache:
+                self._sliding_state = None
+            save_idx = 0
+            for step in range(1, n_steps + 1):
+                trusted = self.sliding_spatial_cache and (step > 1)
+                dx, vn = self.predict(x_f32, v, types_d, box_d, masses_d, _trusted_slide=trusted)
+                xn = x[:, -1] + dx.double()
+                for f_i in range(x.shape[1] - 1):
+                    x[:, f_i].copy_(x[:, f_i + 1])
+                    x_f32[:, f_i].copy_(x_f32[:, f_i + 1])
+                    v[:, f_i].copy_(v[:, f_i + 1])
+                x[:, -1].copy_(xn)
+                x_f32[:, -1].copy_(xn)
+                v[:, -1].copy_(vn)
+                if step % save_every == 0:
+                    save_x[save_idx].copy_(x_f32[:, -1])
+                    save_v[save_idx].copy_(vn)
+                    save_idx += 1
         return dict(
-            positions=torch.stack(xs) if xs else None,
-            velocities=torch.stack(vs) if vs else None,
-            context_positions=x,
-            context_velocities=v,
+            positions=None if save_x is None else save_x.clone(),
+            velocities=None if save_v is None else save_v.clone(),
+            context_positions=x.clone(),
+            context_velocities=v.clone(),
             steps_done=n_steps,
         )

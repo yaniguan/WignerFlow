@@ -165,13 +165,19 @@ class Denoiser(nn.Module):
         self.y_out = nn.Linear(c, 2, bias=False)
 
     def forward(self, cond, graph, y_tau, tau_per_node, candidate_graph_fn=None):
+        n_nodes = y_tau.shape[0]
         if candidate_graph_fn is not None:
-            graph = candidate_graph_fn(y_tau, tau_per_node)
+            tau_full = tau_per_node.expand(n_nodes) if tau_per_node.numel() == 1 and n_nodes > 1 else tau_per_node
+            graph = candidate_graph_fn(y_tau, tau_full)
         x = cond.clone()
         yt = y_tau.to(cond.dtype)
         x[:, 1:4, :] = x[:, 1:4, :] + self.y_in(yt.transpose(1, 2))  # (B*N, 3, c)
         inv = torch.stack([yt[:, 0].norm(dim=-1), yt[:, 1].norm(dim=-1), (yt[:, 0] * yt[:, 1]).sum(-1)], -1)
-        x[:, 0, :] = x[:, 0, :] + self.scalar_in(torch.cat([timestep_embedding(tau_per_node, self.c).to(inv.dtype), inv], -1))
+        if tau_per_node.numel() == 1 and n_nodes > 1:
+            t_emb = timestep_embedding(tau_per_node.reshape(1), self.c).to(inv.dtype).expand(n_nodes, -1)
+        else:
+            t_emb = timestep_embedding(tau_per_node, self.c).to(inv.dtype)
+        x[:, 0, :] = x[:, 0, :] + self.scalar_in(torch.cat([t_emb, inv], -1))
         for blk in self.blocks:
             x = blk(x, graph)
         return self.y_out(self.readout(x)[:, 1:4, :]).transpose(1, 2)  # (B*N, 2, 3)
