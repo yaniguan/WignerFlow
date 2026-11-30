@@ -19,6 +19,7 @@ import torch
 import yaml
 
 from equitraj.dataset import TrajWindows
+from equitraj.layers import resolve_attention_version
 from equitraj.model import make_model
 from equitraj.prior import estimate_rmin
 from equitraj.rollout import temperature
@@ -53,6 +54,8 @@ def main():
     ap.add_argument("--sampling_steps", type=int, default=10)
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--attention-version", dest="attention_version", choices=["v0", "v1"], default=None,
+                    help="attention mode for snapshots without an attention_version field")
     args = ap.parse_args()
     if not args.snapshots and not args.run_dir:
         ap.error("provide either --snapshots or --run_dir")
@@ -71,7 +74,13 @@ def main():
     if mc.get("n_ff_types") == "auto":
         mc["n_ff_types"] = 0 if train_ds.ff_type_names is None else len(train_ds.ff_type_names)
     for snap in snaps:
-        model = make_model(n_types=len(train_ds.elements), k=cfg["k"], stride_fs=train_ds.stride_fs, **mc).to(device)
+        smc = dict(mc)
+        if smc.get("arch", "equi") != "plain":
+            snap_ck = torch.load(snap, map_location="cpu", weights_only=False)
+            smc["attention_version"] = resolve_attention_version(
+                snap_ck, source=snap, override=args.attention_version)
+            del snap_ck
+        model = make_model(n_types=len(train_ds.elements), k=cfg["k"], stride_fs=train_ds.stride_fs, **smc).to(device)
         if getattr(val_ds, "particle_metadata", None) is not None and hasattr(model, "set_chemistry"):
             model.set_chemistry(charges=val_ds.charges, ff_types=val_ds.ff_types, bonds=val_ds.bonds, n_atoms=len(val_ds.types))
         missing, src_step = load_init_weights(model, snap, device)
@@ -83,7 +92,7 @@ def main():
         t0 = time.time()
         with torch.no_grad():
             m = validation_rollout(model, val_ds, args.starts, args.steps, args.sampling_steps, device, t_ref)
-        m.update({"snapshot": snap, "source_step": src_step, "wall_s": time.time() - t0,
+        m.update({"snapshot": snap, "attention_version": smc.get("attention_version"), "source_step": src_step, "wall_s": time.time() - t0,
                   "stability_score": list(selection_score(m))})
         print(json.dumps(m), flush=True)
         rows.append(m)

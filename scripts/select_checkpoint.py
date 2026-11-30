@@ -17,6 +17,7 @@ import shutil
 import torch
 
 from equitraj.dataset import TrajWindows
+from equitraj.layers import resolve_attention_version
 from equitraj.model import make_model
 from equitraj.rollout import temperature
 from equitraj.train import temperature_aware_score, validation_rollout
@@ -31,6 +32,8 @@ def main():
     ap.add_argument("--t_weight", type=float, default=1.0)
     ap.add_argument("--min_step", type=int, default=0, help="skip snapshots before this training step")
     ap.add_argument("--device", default="cuda")
+    ap.add_argument("--attention-version", dest="attention_version", choices=["v0", "v1"], default=None,
+                    help="attention mode for snapshots without an attention_version field")
     args = ap.parse_args()
     device = torch.device(args.device)
     snaps = sorted(f for f in os.listdir(os.path.join(args.run, "snapshots")) if f.endswith(".pt"))
@@ -46,6 +49,9 @@ def main():
             n_con = ds.n_constraints if cfg["train"].get("constrained_dof", False) else 0  # same opt-in as training
             t_ref = temperature(torch.stack([ds[i][1][0] for i in range(0, len(ds), max(1, len(ds) // 20))]), ds.masses, n_con).mean().item()
         mc = dict(cfg["model"])
+        if mc.get("arch", "equi") != "plain":
+            mc["attention_version"] = resolve_attention_version(
+                ck, source=os.path.join(args.run, "snapshots", name), override=args.attention_version)
         if mc.get("n_ff_types") == "auto":
             mc["n_ff_types"] = 0 if ds.ff_type_names is None else len(ds.ff_type_names)
         model = make_model(n_types=len(ck["elements"]), k=cfg["k"], stride_fs=ds.stride_fs, **mc)
@@ -55,7 +61,7 @@ def main():
             model.set_chemistry(charges=ds.charges, ff_types=ds.ff_types, bonds=ds.bonds, n_atoms=len(ds.types))
         torch.manual_seed(0)
         m = validation_rollout(model, ds, args.starts, args.steps, args.sampling_steps, device, t_ref, n_constraints=n_con)
-        m.update(step=ck["step"], file=name, score=temperature_aware_score(m, args.t_weight))
+        m.update(step=ck["step"], file=name, attention_version=mc.get("attention_version"), score=temperature_aware_score(m, args.t_weight))
         rows.append(m)
         print(json.dumps({k: m.get(k) for k in ("step", "val_crash_frac", "val_T_rel_err", "val_rdf_l1", "score")}), flush=True)
     best = min(rows, key=lambda r: r["score"])
