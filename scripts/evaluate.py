@@ -30,6 +30,7 @@ from equitraj.energy import kinetic, lj_potential
 from equitraj.forcefield import verlet_rollout
 from equitraj.model import EquiTraj
 from equitraj.monitor import REASONS
+from equitraj.prior import estimate_rmin
 from equitraj.rollout import rollout, temperature
 from equitraj.train import resolve_eval_t_min
 
@@ -45,6 +46,30 @@ V0_CRITERIA = {  # argon, model only (no thermostat)
 
 from equitraj.evaluation import first_zero, load_model
 
+
+
+DEFAULT_MIN_DIST_A = 0.5
+MIN_DIST_CONTACT_FRACTION = 0.75
+
+
+def resolve_min_dist(cli_value, eval_cfg, ds):
+    """Overlap crash threshold (A) and the rule used to pick it.
+
+    Order: --min_dist_A, then eval.min_dist_A in the config, then for periodic systems
+    0.75 x the smallest per-type-pair contact distance (0.1th percentile of nearest-neighbor
+    distances in the ground-truth frames, see prior.estimate_rmin). Molecules with bonds keep 0.5 A,
+    since the bond check covers them.
+    """
+    if cli_value is not None:
+        return float(cli_value), "cli"
+    if isinstance(eval_cfg, dict) and eval_cfg.get("min_dist_A") is not None:
+        return float(eval_cfg["min_dist_A"]), "config"
+    if getattr(ds, "periodic", False):
+        rmin = estimate_rmin(ds, 0.1)
+        vals = rmin[rmin > 0]
+        if vals.numel() > 0:
+            return float(MIN_DIST_CONTACT_FRACTION * vals.min()), "0.75 x data contact distance"
+    return DEFAULT_MIN_DIST_A, "default 0.5 A"
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
@@ -69,6 +94,8 @@ def main(argv=None):
     ap.add_argument("--split", default="test", help="test for reporting; val for choosing among checkpoints")
     ap.add_argument("--data_dir", default=None, help="ground-truth data override; required for release checkpoints")
     ap.add_argument("--threads", type=int, default=None, help="explicit PyTorch CPU thread count")
+    ap.add_argument("--min_dist_A", type=float, default=None,
+                    help="overlap crash threshold in A (default: 0.75 x data contact distance for periodic systems, 0.5 otherwise)")
     ap.add_argument("--attention-version", dest="attention_version", choices=["v0", "v1"], default=None,
                     help="attention mode for checkpoints without an attention_version field")
     args = ap.parse_args(argv)
@@ -126,11 +153,13 @@ def main(argv=None):
     if args.thermostat_tau_fs > 0:
         thermostat = {"t_target": t_gt, "tau_fs": args.thermostat_tau_fs, "dt_fs": dt}
     t_max = 3.0 * t_gt
+    min_dist, min_dist_rule = resolve_min_dist(args.min_dist_A, cfg.get("eval"), ds)
+    print(json.dumps({"min_dist_A": min_dist, "rule": min_dist_rule}), flush=True)
     eff_precision = args.precision
     if is_ff:
         out = verlet_rollout(model, pos[:, -1], vel[:, -1], ds.types, box, ds.masses, args.steps,
                              substeps=cfg["stride_steps"], dt_fs=ds.meta["dt_fs"], save_every=1,
-                             t_max=t_max, t_min=t_min)
+                             t_max=t_max, t_min=t_min, min_dist=min_dist)
     else:
         predictor = None
         use_fast = (args.precision != "fp32") or args.fast or (device.type == "cuda" and not args.no_fast)
@@ -147,7 +176,8 @@ def main(argv=None):
             )
             eff_precision = predictor.effective_precision
         out = rollout(model, pos, vel, ds.types, box, ds.masses, args.steps, sampling_steps=args.sampling_steps,
-                      save_every=1, t_max=t_max, t_min=t_min, thermostat=thermostat, predictor=predictor)
+                      save_every=1, t_max=t_max, t_min=t_min, thermostat=thermostat, predictor=predictor,
+                      min_dist=min_dist)
     x = out["positions"].numpy()   # (steps, B, N, 3)
     v = out["velocities"].numpy()
     crash = out["crash_step"].numpy()
@@ -176,6 +206,10 @@ def main(argv=None):
     m["stability"] = {"crashed": int((~ok).sum()), "crash_reasons": crash_reasons,
                       "crash_reason_per_rollout": list(reasons_list),
                       "t_min_K": t_min, "t_max_K": float(t_max),
+                      "min_dist_A": float(min_dist), "min_dist_rule": min_dist_rule,
+                      "min_pair_distance_per_rollout": [
+                          None if not np.isfinite(d) else float(d)
+                          for d in out.get("diagnostics", {}).get("min_pair_distance", [float("nan")] * n_roll)],
                       "steps_before_crash": steps_before.tolist(),
                       "median_steps_before_crash": float(np.median(steps_before))}
     surv_t = np.arange(0, args.steps + 1, max(1, args.steps // 200))
