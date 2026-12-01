@@ -1,8 +1,8 @@
 # Fine-tune of the full-data argon run (argon_full_oct29) that diverged at the m=2 -> 4 curriculum jump.
 # Starts from the most stable m<=2 snapshot (scripts/rank_snapshots.py; init_from is set by the notebook),
 # then ramps the unroll length 2 -> 3 -> 4 with an LR re-warmup at each switch, every unroll step in the
-# loss, a loss-spike guard, tighter gradient clipping, and the rollout-stability options of docs/STABILITY.md.
-# Model selection: best_stable.pt (stability first, longer selection rollouts). See docs/ARGON_STABLE_FT.md.
+# loss, a loss-spike guard, tighter gradient clipping, and the rollout-stability options.
+# Model selection: best_stable.pt (stability first, longer selection rollouts).
 data_dir: data/argon_full
 stride_steps: 10
 k: 3

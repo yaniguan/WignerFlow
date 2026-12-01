@@ -6,7 +6,7 @@ For each test starting window and seed: roll out --steps steps, then compare wit
 test trajectories (statistically; trajectories decorrelate after ~1 ps):
     stability (steps before a crash), temperature, RDF, VACF/VDOS (ground truth subsampled to the
     model stride), MSD/diffusion, short-range error, speed.
-Writes <run>/eval/metrics.json and figures, and checks the v0 criteria for argon (PLAN.md).
+Writes <run>/eval/metrics.json and figures, and checks the v0 criteria for argon.
 """
 
 import argparse

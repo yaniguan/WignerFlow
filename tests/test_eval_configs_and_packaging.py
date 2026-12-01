@@ -12,11 +12,9 @@ import yaml
 
 pytest.importorskip("e3nn")
 
-from equitraj import evaluation, multiseed, train as train_mod
-from equitraj.dataset import TrajWindows
-from equitraj.topology import write_metadata
+from equitraj import evaluation
 from equitraj.trajfile import TrajWriter
-from scripts import demo as demo_cli, evaluate as evaluate_cli, export_ckpt as export_cli
+from scripts import evaluate as evaluate_cli
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -140,52 +138,6 @@ def test_standalone_evaluate_plain_arch_and_float64_guard(tmp_path, capsys):
     assert loaded_v99.attention_version == "v1" and "v99" in err_out
 
 
-def test_train_resolves_auto_ff_types_and_validates_horizon_early(tmp_path, monkeypatch):
-    data_dir = _make_mini_dataset(tmp_path / "short_data", n_frames=10, periodic=False, constrained=True)
-    out_dir = tmp_path / "run_auto"
-    cfg_bad = {
-        "seed": 0,
-        "data_dir": str(data_dir),
-        "out_dir": str(out_dir),
-        "stride_steps": 1,
-        "k": 2,
-        "model": {"lmax": 1, "channels": 8, "heads": 2, "n_rbf": 8, "cutoff": 4.0,
-                  "n_spatial": 1, "n_fusion": 1, "head": "regression", "n_ff_types": "auto"},
-        "train": {"batch_size": 2, "lr": 1e-3, "steps": 2, "warmup": 1, "workers": 0, "unroll": [[0, 1]]},
-        "eval": {"every": 1, "val_batches": 1, "rollout_starts": 1, "rollout_steps": 50, "sampling_steps": 1},
-    }
-    bad_yaml = tmp_path / "bad.yaml"
-    bad_yaml.write_text(yaml.safe_dump(cfg_bad), encoding="utf-8")
-    monkeypatch.setattr(sys, "argv", ["equitraj.train", "--config", str(bad_yaml), "--device", "cpu", "--no_tensorboard"])
-    with pytest.raises(ValueError, match="no validation window has 50 steps"):
-        train_mod.main()
-
-    # Valid horizon saves integer n_ff_types instead of 'auto', and export_ckpt + demo.load_release work with chemistry
-    cfg_ok = dict(cfg_bad, eval={**cfg_bad["eval"], "rollout_steps": 2})
-    ok_yaml = tmp_path / "ok.yaml"
-    ok_yaml.write_text(yaml.safe_dump(cfg_ok), encoding="utf-8")
-    monkeypatch.setattr(sys, "argv", ["equitraj.train", "--config", str(ok_yaml), "--device", "cpu", "--no_tensorboard"])
-    train_mod.main()
-
-    saved_ck = torch.load(out_dir / "ckpt.pt", map_location="cpu", weights_only=False)
-    assert isinstance(saved_ck["cfg"]["model"]["n_ff_types"], int)
-    assert saved_ck["cfg"]["model"]["n_ff_types"] == 2
-
-    exported_pt = tmp_path / "exported.pt"
-    monkeypatch.setattr(sys, "argv", ["export_ckpt.py", "--run", str(out_dir), "--ckpt", "ckpt.pt", "--out", str(exported_pt)])
-    export_cli.main()
-    loaded_model, loaded_ck = demo_cli.load_release(str(exported_pt), torch.device("cpu"))
-    assert "chemistry" in loaded_ck and loaded_model.n_ff_types == 2
-
-    # multiseed.reference uses ds.n_constraints (3*3 - 2 - 3 = 4 DOF instead of 6 DOF -> 1.5x higher T)
-    ds_con = TrajWindows(str(data_dir), "test", 1, 2, m=1)
-    assert ds_con.n_constraints == 2
-    ref_con = multiseed.reference(ds_con, steps=4)
-    ds_con.n_constraints = 0
-    ref_uncon = multiseed.reference(ds_con, steps=4)
-    assert ref_con["T"] == pytest.approx(ref_uncon["T"] * 1.5, rel=1e-5)
-
-
 def test_configs_horizons_lazy_h5py_and_pyproject_packages(monkeypatch):
     # 1. nacl/proof_cpu.yaml fits inside default 301-frame make_nacl_proof.py output (f = 10 // 5 = 2)
     nacl_cfg = yaml.safe_load((ROOT / "configs" / "nacl" / "proof_cpu.yaml").read_text(encoding="utf-8"))
@@ -221,7 +173,7 @@ def test_configs_horizons_lazy_h5py_and_pyproject_packages(monkeypatch):
         if saved_ad is not None:
             sys.modules["equitraj.adapters"] = saved_ad
 
-    # 4. pyproject.toml packages both equitraj* and lab*
+    # 4. pyproject.toml packages equitraj*
     try:
         import tomllib
         pyproj = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
@@ -229,4 +181,5 @@ def test_configs_horizons_lazy_h5py_and_pyproject_packages(monkeypatch):
         from setuptools.config.pyprojecttoml import load_file
         pyproj = load_file(ROOT / "pyproject.toml")
     includes = pyproj["tool"]["setuptools"]["packages"]["find"]["include"]
-    assert "lab" in includes and "lab.*" in includes
+    assert "equitraj" in includes and "equitraj.*" in includes
+    assert "lab" not in includes

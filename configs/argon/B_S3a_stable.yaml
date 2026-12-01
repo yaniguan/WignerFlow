@@ -1,4 +1,4 @@
-# B_S3a with the opt-in rollout-stability options (docs/STABILITY.md)
+# B_S3a with the opt-in rollout-stability options
 data_dir: data/argon
 stride_steps: 10
 k: 3

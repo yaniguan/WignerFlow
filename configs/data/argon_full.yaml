@@ -1,5 +1,5 @@
 # Full production budget: ten 0.5 ns trajectories.
-# Reconstructed physical settings; provenance in docs/RETRAIN_NOTES_oct29.md.
+# Reconstructed physical settings.
 # Separate directory prevents reuse of completed CPU-reduced trajectories.
 system: argon
 temperature_K: 95.0

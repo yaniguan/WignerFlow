@@ -10,7 +10,7 @@ replay the opening batches. Each checkpoint is written under /tmp first, then co
 out_dir, and retried if that folder disappears (a Google Drive unmount). Model selection uses
 short validation rollouts, not the loss:
 best.pt by legacy_score, best_stable.pt by selection_score (stability first). Optional stability
-options (repulsion prior, noise schedule, unroll weights, overlap penalty) are documented in docs/STABILITY.md.
+options (repulsion prior, noise schedule, unroll weights, overlap penalty) are set in the YAML config.
 """
 
 import argparse

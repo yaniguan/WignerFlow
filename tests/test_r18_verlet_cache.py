@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 import sys
 
@@ -24,7 +23,6 @@ from equitraj.verlet_cache import (  # noqa: E402
     BatchedVerletSkinNeighborList,
     VerletSkinNeighborList,
 )
-from lab import surrogate_query as sq  # noqa: E402
 
 
 def test_reexport_and_validation():
@@ -265,62 +263,3 @@ def test_fast_rollout_frontier_verlet_no_leak_and_exact_parity():
     assert stats["rebuild_fraction"] <= 0.65
 
 
-def test_query_thermal_stability_batch_zero_alloc_workspace_and_benchmark_json():
-    ckpt_path = ROOT / sq.REGISTRY["argon"]["checkpoint"]
-    if not ckpt_path.exists():
-        pytest.skip("release checkpoint not present")
-
-    rel = sq.load_release(ckpt_path, "cpu")
-    ws = sq.SurrogateBatchWorkspace()
-    queries_1 = [
-        {"system": "argon", "n_steps": 4, "sampling_steps": 1, "seed": 0},
-        {"smiles": "[Ar]", "n_steps": 4, "sampling_steps": 1, "seed": 1},
-        {"smiles": "CCO", "n_steps": 2, "sampling_steps": 1},
-        {"bad": 1},
-    ]
-    reps_1 = sq.query_thermal_stability_batch(queries_1, model_and_ckpt=rel, skin=1.6, workspace=ws)
-    assert [r["status"] for r in reps_1] == ["ok", "ok", "unsupported", "invalid"]
-    assert ws.last_telemetry["rebuild_fraction"] <= 0.50
-
-    # Capture buffer pointers after first batch and verify zero reallocation on second batch
-    ptrs_1 = (
-        ws.x_ctx_f64.data_ptr(),
-        ws.x_ctx_f32.data_ptr(),
-        ws.v_ctx_f32.data_ptr(),
-        ws.eps_buf.data_ptr(),
-        ws.step_temp_f64.data_ptr(),
-        ws.step_min_dist_f64.data_ptr(),
-    )
-    queries_2 = [
-        {"system": "argon", "n_steps": 3, "sampling_steps": 1, "seed": 5},
-        {"system": "argon", "n_steps": 4, "sampling_steps": 1, "seed": 6},
-    ]
-    reps_2 = sq.query_thermal_stability_batch(queries_2, model_and_ckpt=rel, skin=1.6, workspace=ws)
-    ptrs_2 = (
-        ws.x_ctx_f64.data_ptr(),
-        ws.x_ctx_f32.data_ptr(),
-        ws.v_ctx_f32.data_ptr(),
-        ws.eps_buf.data_ptr(),
-        ws.step_temp_f64.data_ptr(),
-        ws.step_min_dist_f64.data_ptr(),
-    )
-    assert ptrs_1 == ptrs_2
-    assert all(r["status"] == "ok" for r in reps_2)
-
-    # Verify frozen-trajectory detection when t_min_K is set above ambient temperature
-    frozen_rep = sq.query_thermal_stability_batch(
-        [{"system": "argon", "n_steps": 2, "sampling_steps": 1, "seed": 0, "t_min_K": 500.0}],
-        model_and_ckpt=rel,
-        workspace=ws,
-    )[0]
-    assert frozen_rep["crashed_at_step"] == 1
-    assert frozen_rep["crash_reason"] == "frozen"
-    assert frozen_rep["gate_verdict"]["passed"] is False
-
-    # Verify committed R18 benchmark report if present
-    bench_json = ROOT / "results" / "r18_verlet_surrogate_squeeze.json"
-    if bench_json.exists():
-        data = json.loads(bench_json.read_text(encoding="utf-8"))
-        assert data["schema"] == "wignerflow.r18_verlet_surrogate_squeeze/v1"
-        assert data["summary"]["all_parity_gates_under_1e6"] is True
-        assert data["summary"]["batched_surrogate_query_speedup_x"] >= 1.15

@@ -1,6 +1,6 @@
 """EquiTraj: predicts (Δx, v_new) over a stride of n MD steps from the last k frames.
 
-Data flow (see PLAN.md, Stage 1):
+Data flow:
     each of the k frames -> spatial encoder (graph attention on that frame's neighbor graph)
     -> temporal attention per atom over the k frames
     -> fusion blocks on the newest frame's graph -> condition features c

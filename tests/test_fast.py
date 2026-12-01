@@ -1,9 +1,6 @@
 """Small CPU coverage for the opt-in inference path."""
 import copy
-import json
-import subprocess
 import sys
-from pathlib import Path
 
 import pytest
 import torch
@@ -109,17 +106,6 @@ def test_distillation_backward():
     grads = [p.grad for p in student.parameters() if p.grad is not None]
     assert grads and all(torch.isfinite(g).all() for g in grads)
     assert all(p.grad is None for p in teacher.parameters())
-
-
-def test_micro_cli(tmp_path):
-    output = tmp_path / 'micro.jsonl'
-    root = Path(__file__).resolve().parents[1]
-    subprocess.run([sys.executable, str(root / 'scripts/bench_speed.py'), '--micro',
-                    '--sizes', '32', '--steps', '2', '--cutoff', '2', '--out', str(output)],
-                   cwd=root, check=True, capture_output=True, text=True, timeout=60)
-    rows = [json.loads(line) for line in output.read_text().splitlines()]
-    assert len(rows) == 3
-    assert all('error' not in r and r['ms_per_call'] > 0 for r in rows)
 
 
 def test_padded_graph_matches_unpadded_cpu():

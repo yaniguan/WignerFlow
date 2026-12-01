@@ -41,18 +41,9 @@ python scripts/demo.py --ckpt checkpoints/argon_flow_v0.pt --steps 20 --out demo
 
 No OpenMM and no data files needed. The demo rolls out 256 argon atoms from the bundled starting frames and writes `demo_out/summary.json` plus RDF, VACF and temperature plots against the ground truth. 20 steps (1 ps) take about 20 s on a laptop CPU; drop `--steps` for the default (200 on CPU, 1000 on GPU).
 
-### PocketMD: Fast CPU Triage Calculator
-
-Need a quick CPU pre-screen ("Should I send this docked pose or electrolyte additive to expensive production MD?")? Run [`scripts/pocket_md.py`](scripts/pocket_md.py) (full guide in [`docs/POCKET_MD.md`](docs/POCKET_MD.md)):
-
-```bash
-python scripts/pocket_md.py batch                  # screen drug poses + LiPF6 electrolyte additives + checkpoint
-python scripts/pocket_md.py serve --port 8765      # launch local zero-dependency browser calculator UI
-```
-
 ## Key features
 
-- **No integrator.** The model alone advances the system, 50 fs per step (25× the 2 fs MD step).
+- **No integrator.** The model alone advances the system, 50 fs per step (10× the 5 fs step of classical argon MD).
 - **E(3)-equivariant by construction.** eSCN-style SO(2) convolutions with Wigner-D edge alignment (l_max = 2) and invariant-only temporal attention.
 - **Residual targets.** Predicts the change relative to coasting at constant velocity, which stops the system from cooling every step.
 - **Two heads.** Deterministic regression or equivariant conditional flow matching.
@@ -65,17 +56,17 @@ Argon, 256 atoms, flow head, 15 rollouts × 10⁴ steps (0.5 ns each) per seed, 
 
 | Result | Value | Source |
 |---|---|---|
-| Seeds stable for 10⁴ steps (no crash, `T_ref / 3 <= T <= 3 T_ref`) | **4 of 5** (`min T_end = 79.6 K > 31.6 K`) | [`docs/release_v0.md`](docs/release_v0.md) ("How robust is this?"), [`results/argon/B_S3a_seeds.md`](results/argon/B_S3a_seeds.md) |
+| Seeds stable for 10⁴ steps (no crash, `T_ref / 3 <= T <= 3 T_ref`) | **4 of 5** (`min T_end = 79.6 K > 31.6 K`) | [`results/argon/B_S3a_seeds.md`](results/argon/B_S3a_seeds.md) |
 | Seeds meeting every v0 criterion | **2 of 5** | same |
-| Released checkpoint: temperature vs truth (15 × 10⁴ GPU / 3 × 10³ CPU) | −5.8% / −2.9% | [`docs/release_v0.md`](docs/release_v0.md), [`RESULTS.md`](RESULTS.md) |
+| Released checkpoint: temperature vs truth (15 × 10⁴ GPU / 3 × 10³ CPU) | −5.8% / −2.9% | [`RESULTS.md`](RESULTS.md) |
 | Released checkpoint: total-energy drift `H = U_ref + K` (15 × 10⁴ GPU / 3 × 10³ CPU) | **−0.0298 / −0.442 kJ/mol/ns/dof** (`15 × 10⁴` GPU: `ΔU = −0.050`, `ΔK = −0.069` kJ/mol/atom over `0.5 ns`; NVE truth `−6.58e−5`) | [`RESULTS.md`](RESULTS.md), [`results/argon/B_S3a_seed1/eval_step10000_gpu_energy/metrics.json`](results/argon/B_S3a_seed1/eval_step10000_gpu_energy/metrics.json), [`results/argon/B_S3a_seed1/eval_step10000_cpu_3x1000/metrics.json`](results/argon/B_S3a_seed1/eval_step10000_cpu_3x1000/metrics.json) |
-| Full-data `v1` stable fine-tune (`B_S3a_stable_ft`, `best_stable.pt`, 15 × 10⁴ GPU) | **15 / 15 stable** (`T` `+16.4%`, RDF pos `0.005 Å`, RDF height `4.5%`, VACF zero `1.9%`, `D` `+22.3%`, `H` drift `+0.0909 kJ/mol/ns/dof`) | [`docs/ARGON_STABLE_FT.md`](docs/ARGON_STABLE_FT.md), [`results/argon/B_S3a_stable_ft/eval/metrics.json`](results/argon/B_S3a_stable_ft/eval/metrics.json) |
+| Full-data `v1` stable fine-tune (`B_S3a_stable_ft`, `best_stable.pt`, 15 × 10⁴ GPU) | **15 / 15 stable** (`T` `+16.4%`, RDF pos `0.005 Å`, RDF height `4.5%`, VACF zero `1.9%`, `D` `+22.3%`, `H` drift `+0.0909 kJ/mol/ns/dof`) | [`results/argon/B_S3a_stable_ft/eval/metrics.json`](results/argon/B_S3a_stable_ft/eval/metrics.json) |
 | Alanine dipeptide (`ala2`, 22 atoms, `v1` + covalent bonds, 15 × 10⁴ GPU, 20 fs stride) | **13 / 15 stable** (`0` bond ruptures, `T` `−3.5%`, bond mean err `0.0014 Å`, `h(r)` MAE `0.061`, VDOS cos `0.832`) | [`RESULTS.md`](RESULTS.md), [`results/ala2/B_S3a_v1_bonds/eval_mol/metrics.json`](results/ala2/B_S3a_v1_bonds/eval_mol/metrics.json) |
-| Rollout speed, one A100 / L40S / RTX PRO 6000 Blackwell | **25.8 ns/day** (A100, 10-step) · **424.3 ns/day** (L40S batched `B=8`, 2-step) · **911.7 ns/day** (Blackwell `B=1` compiled bf16, 1-step) | [`docs/SPEED.md`](docs/SPEED.md), [`results/bench/batched_surrogate_nvtx_gpu.json`](results/bench/batched_surrogate_nvtx_gpu.json), [`results/speed_gpu/sweep_argon_gpu.jsonl`](results/speed_gpu/sweep_argon_gpu.jsonl) |
+| Rollout speed, one A100 / L40S / RTX PRO 6000 Blackwell | **25.8 ns/day** (A100, 10-step) · **424.3 ns/day** (L40S batched `B=8`, 2-step) · **911.7 ns/day** (Blackwell `B=1` compiled bf16, 1-step) | [`results/bench/batched_surrogate_nvtx_gpu.json`](results/bench/batched_surrogate_nvtx_gpu.json), [`results/speed_gpu/sweep_argon_gpu.jsonl`](results/speed_gpu/sweep_argon_gpu.jsonl) |
 
 v0 criteria: no crash (`T_ref / 3 <= T <= 3 T_ref`, no NaN, no overlap; the committed stability rows used the old fixed 0.5 Å overlap threshold, and new evaluations default to 0.75 × the data contact distance, see #109); temperature within 5%; RDF peak position within 0.05 Å and height within 10%; VACF first zero within 10%; diffusion within 20%. Full tables (including reference-force-field energy drift and position-velocity kinematic consistency): [`RESULTS.md`](RESULTS.md).
 
-Note: `checkpoints/argon_flow_v0.pt` was trained under tag `v0.1.0` (`attention_version="v0"`). On `main`, `EquiTraj` and all release loaders (`scripts/demo.py`, `equitraj/api.py`, `lab/surrogate_query.py`, `scripts/evaluate.py`, and `equitraj/pocket.py`) automatically run `v0` checkpoints with their exact training-time `v0` attention (no tag checkout needed), while `v1` checkpoints use the cutoff-continuous `v1` attention (`log(envelope)` inside `segment_softmax` with a zero-logit sink).
+Note: `checkpoints/argon_flow_v0.pt` was trained under tag `v0.1.0` (`attention_version="v0"`). On `main`, `EquiTraj` and the release loaders (`scripts/demo.py`, `scripts/evaluate.py`) automatically run `v0` checkpoints with their exact training-time `v0` attention (no tag checkout needed), while `v1` checkpoints use the cutoff-continuous `v1` attention (`log(envelope)` inside `segment_softmax` with a zero-logit sink).
 
 ## How it works
 
@@ -89,8 +80,6 @@ flowchart LR
     F -- "autoregressive rollout" --> A
 ```
 
-External trajectory import, metadata, preflight checks, constraints, validation and pair exclusions: [`docs/md_tools.md`](docs/md_tools.md).
-
 ## Repo layout
 
 ```
@@ -99,20 +88,30 @@ scripts/      demo, data generation, evaluation, profiling, checkpoint tools
 configs/      one YAML per experiment
 tests/        pytest suite (equivariance, permutation, PBC, neighbors, ...)
 results/      metrics.json and figures per experiment
-docs/         release notes, stability, speed, related work
+site/         project website (GitHub Pages)
 colab/        GPU notebooks (full retrain, stable fine-tune, long rollout)
 checkpoints/  small .pt weights (~8 MB) and SHA-256 checksums
 ```
 
 ## Limitations / status
 
-- **Release surrogate registry is argon only.** The tracked release checkpoint (`checkpoints/argon_flow_v0.pt`) and `lab/surrogate_query.py` `REGISTRY` cover LJ argon only. A first `v1` small-molecule flow model on vacuum alanine dipeptide (`results/ala2/B_S3a_v1_bonds/eval_mol/metrics.json`) reaches `13/15` stable `10⁴`-step rollouts (`0.2 ns` each) with `0` covalent bond ruptures and `−3.5%` temperature error, and stays gated out of `REGISTRY` until `15/15` `all_pass` is met; Li⁺/EC, the stride sweep and full baselines remain open ([PLAN.md](PLAN.md)).
+- **Released checkpoints are argon only.** `checkpoints/argon_flow_v0.pt` covers LJ argon. A first `v1` flow model on vacuum alanine dipeptide (`results/ala2/B_S3a_v1_bonds/eval_mol/metrics.json`) reaches `13/15` stable `10⁴`-step rollouts with `0` bond ruptures, but it is not a release. Li⁺/EC, the stride sweep and full baselines are still open.
 - **Checkpoint choice matters.** Temperature can swing by tens of percent between checkpoints 2000 steps apart; one seed crashes at ~4000 steps.
 - **Not faster than classical MD yet.** OpenMM runs argon faster on a CPU. The payoff would come from replacing ab initio MD.
 - Under periodic boundaries the box breaks global rotation symmetry; equivariance is local only. The model has no Hamiltonian and therefore exhibits measurable total-energy drift under the reference force field (`−0.0298 kJ/mol/ns/dof` across `15 × 10⁴` GPU steps / `0.5 ns` as the trajectory settles near `89.4 K`, vs `−0.442 kJ/mol/ns/dof` over initial `50 ps` `3 × 1000`-step CPU rollouts and `−6.58e−5` for OpenMM NVE).
-- The full-data `v1` stable fine-tune ([docs/ARGON_STABLE_FT.md](docs/ARGON_STABLE_FT.md), [`results/argon/B_S3a_stable_ft/eval/metrics.json`](results/argon/B_S3a_stable_ft/eval/metrics.json)) eliminates crashes across all `15 × 10⁴` held-out test rollouts (`15/15` survived) and meets the RDF and VACF `v0` gates, while running `+16.4%` warm (`110.5 K` vs `94.9 K`, diffusion `+22.3%`) so `v0` remains the sharper equilibrium checkpoint (`v1_beats_v0_on_all_four = false` in [`results/argon/B_S3a_stable_ft/eval_multiseed/v0_vs_v1.json`](results/argon/B_S3a_stable_ft/eval_multiseed/v0_vs_v1.json)).
+- The full-data `v1` stable fine-tune ([`results/argon/B_S3a_stable_ft/eval/metrics.json`](results/argon/B_S3a_stable_ft/eval/metrics.json)) eliminates crashes across all `15 × 10⁴` held-out test rollouts (`15/15` survived) and meets the RDF and VACF `v0` gates, while running `+16.4%` warm (`110.5 K` vs `94.9 K`, diffusion `+22.3%`) so `v0` remains the sharper equilibrium checkpoint (`v1_beats_v0_on_all_four = false` in [`results/argon/B_S3a_stable_ft/eval_multiseed/v0_vs_v1.json`](results/argon/B_S3a_stable_ft/eval_multiseed/v0_vs_v1.json)).
 
-Training, data generation and evaluation commands: [docs/release_v0.md](docs/release_v0.md), [RESULTS.md](RESULTS.md) and `scripts/`.
+## Train and evaluate
+
+```bash
+python scripts/gen_data.py --config configs/data/argon.yaml                         # reference MD data (OpenMM)
+python -m equitraj.train --config configs/argon/B_S3a_seed1.yaml                    # train
+python scripts/select_checkpoint.py --run results/argon/B_S3a_seed1 --steps 4000 --starts 4
+python scripts/evaluate.py --run results/argon/B_S3a_seed1 --steps 10000 --seeds 5 --starts 3
+python scripts/make_results.py                                                      # rebuild RESULTS.md
+```
+
+Older side tools (PocketMD, Studio server, solvation funnel, hybrid rollout, surrogate query, extra benchmarks and notes) were removed from `main` in December 2026. They are kept under the git tag [`archive/pre-slim-2026-12`](https://github.com/yaniguan/WignerFlow/tree/archive/pre-slim-2026-12).
 
 ## Citation
 
@@ -126,7 +125,7 @@ Training, data generation and evaluation commands: [docs/release_v0.md](docs/rel
 }
 ```
 
-Related work (TrajCast, FlashMD, Timewarp, MDGen): [docs/related_work.md](docs/related_work.md).
+Related work: TrajCast, FlashMD, Timewarp, MDGen.
 
 ## License
 

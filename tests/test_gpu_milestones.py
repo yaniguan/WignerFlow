@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from equitraj import so3, surrogate_workload  # noqa: E402
+from equitraj import so3
 from equitraj.fast import (  # noqa: E402
     FastRollout,
     Int8DynamicLinear,
@@ -26,7 +26,6 @@ from equitraj.fast import (  # noqa: E402
 )
 from equitraj.model import EquiTraj, build_graph, build_graph_compact  # noqa: E402
 from equitraj.train import infer_vacuum_bonds_and_r0, validation_rollout  # noqa: E402
-from lab import surrogate_query as sq  # noqa: E402
 
 
 def test_wigner_blocks_and_sh_m0_match_dense_float64():
@@ -186,52 +185,6 @@ def test_sliding_spatial_cache_matches_standard_rollout():
     dx_s2, vn_s2 = fast_slide.predict(fresh_pos, vel, types, box, masses, noise=noise, n_steps=2)
     torch.testing.assert_close(dx_s2, dx_r2, atol=2e-5, rtol=2e-5)
     torch.testing.assert_close(vn_s2, vn_r2, atol=2e-5, rtol=2e-5)
-
-
-def test_surrogate_workload_factories_and_bench_edge_cli(tmp_path, monkeypatch):
-    ckpt = ROOT / sq.REGISTRY["argon"]["checkpoint"]
-    if not ckpt.exists():
-        pytest.skip("release checkpoint not present")
-    # Simulate YLM's top-level `lab` package shadowing WignerFlow's `lab` on sys.path[0]
-    fake_ylm = tmp_path / "fake_ylm_pkg"
-    (fake_ylm / "lab").mkdir(parents=True)
-    (fake_ylm / "lab" / "__init__.py").write_text("", encoding="utf-8")
-    monkeypatch.syspath_prepend(str(fake_ylm))
-    monkeypatch.delitem(sys.modules, "_wignerflow_lab_surrogate_query", raising=False)
-    loaded_sq = surrogate_workload._load_wignerflow_surrogate_query()
-    assert hasattr(loaded_sq, "run_batch_queries")
-
-    monkeypatch.setenv("WIGNERFLOW_PROFILE_BATCH", "2")
-    monkeypatch.setenv("WIGNERFLOW_PROFILE_ROLLOUT_STEPS", "2")
-    monkeypatch.setenv("WIGNERFLOW_PROFILE_SAMPLING_STEPS", "1")
-    monkeypatch.setenv("WIGNERFLOW_PROFILE_COMPILE", "0")
-
-    w_base = surrogate_workload.make_baseline_workload(torch, torch.device("cpu"), torch.float32)
-    w_opt = surrogate_workload.make_optimized_workload(torch, torch.device("cpu"), torch.float32)
-    assert w_base["items_per_step"] == 2 and w_opt["items_per_step"] == 2
-    assert w_base["flops_per_step"] > 0 and w_opt["flops_per_step"] > 0
-    w_base["step"]()
-    w_opt["step"]()
-    assert w_base["step"].last_total == 2 and w_opt["step"].last_total == 2
-
-    from scripts import bench_edge_query
-
-    out_json = tmp_path / "edge_bench.json"
-    bench_edge_query.main([
-        "--ckpt", str(ckpt),
-        "--sampling-steps", "1",
-        "--query-steps", "1",
-        "--gate-steps", "1",
-        "--gate-seeds", "2",
-        "--repeats", "1",
-        "--warmup", "0",
-        "--batch-size", "2",
-        "--device", "cpu",
-        "--out", str(out_json),
-    ])
-    rep = json.loads(out_json.read_text(encoding="utf-8"))
-    assert set(rep["modes"]) == {"fp32", "bf16", "int8"}
-    assert rep["student_checkpoint"]["compression_ratio"] > 2.0
 
 
 def test_vacuum_bond_inference_and_validation_bond_checks():
