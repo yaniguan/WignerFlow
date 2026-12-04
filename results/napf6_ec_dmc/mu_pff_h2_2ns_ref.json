@@ -1,0 +1,75 @@
+{
+  "system_properties": {
+    "density [g/cm3]": 1.2363453752135454,
+    "conductivity_self [mS/cm]": 10.315662008876975,
+    "conductivity_self_se [mS/cm]": 0.6453418006213217,
+    "conductivity_total [mS/cm]": 7.799045737025573,
+    "conductivity_total_se [mS/cm]": 3.6344271012548504,
+    "ionicity": 0.7560392857302062,
+    "transference_plus_NE": 0.32847272573238745,
+    "alpha_cation": 0.9777728265136921
+  },
+  "diffusion_data": [
+    {
+      "species": "S00",
+      "diffusion_coefficient_1e-10_m2_s": 0.37512798143245923,
+      "std_err_1e-10_m2_s": 0.022868783953202458,
+      "diffusion_cm2_s": 3.7512798143245926e-06,
+      "alpha": 0.9769040034163683
+    },
+    {
+      "species": "S01",
+      "diffusion_coefficient_1e-10_m2_s": 0.2363557425551478,
+      "std_err_1e-10_m2_s": 0.00990672573581624,
+      "diffusion_cm2_s": 2.363557425551478e-06,
+      "alpha": 0.9292480392689135
+    },
+    {
+      "species": "cation",
+      "diffusion_coefficient_1e-10_m2_s": 0.0983752654210137,
+      "std_err_1e-10_m2_s": 0.00358199501141455,
+      "diffusion_cm2_s": 9.83752654210137e-07,
+      "alpha": 0.9777728265136921
+    },
+    {
+      "species": "anion",
+      "diffusion_coefficient_1e-10_m2_s": 0.20111768396060947,
+      "std_err_1e-10_m2_s": 0.01517613007858269,
+      "diffusion_cm2_s": 2.0111768396060947e-06,
+      "alpha": 0.9511906891736573
+    }
+  ],
+  "cluster": [
+    {
+      "size": 0,
+      "category": "SSIP",
+      "fraction": 0.728
+    },
+    {
+      "size": 1,
+      "category": "CIP",
+      "fraction": 0.207
+    },
+    {
+      "size": 2,
+      "category": "AGG",
+      "fraction": 0.065
+    }
+  ],
+  "_cutoff": 6.0,
+  "n_rollouts": 3,
+  "n_frames": 20000,
+  "sum_Nq2": 80.0,
+  "cubic_box_length [angstrom]": 41.68220901489256,
+  "components": [
+    "S00",
+    "S01",
+    "cation",
+    "anion"
+  ],
+  "vs_experiment": {
+    "exp_sigma_mS_cm": 8.6,
+    "rel_err_total_pct": -9.313421662493338,
+    "rel_err_self_pct": 19.949558242755533
+  }
+}

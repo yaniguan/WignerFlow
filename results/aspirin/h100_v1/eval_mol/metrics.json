@@ -1,0 +1,79 @@
+{
+  "run": "results/aspirin/h100_v1",
+  "checkpoint": "best_stable.pt",
+  "system": "aspirin",
+  "train_step": 12000,
+  "head": "flow",
+  "target": "residual",
+  "stride_fs": 20.0,
+  "steps": 10000,
+  "n_rollouts": 15,
+  "seeds_per_start": 5,
+  "switches": {
+    "S4_project_constraints": false,
+    "S6_thermostat_tau_fs": 0.0,
+    "zero_angular_momentum": true
+  },
+  "T_ground_truth_K": 311.3966670377429,
+  "n_bonds": 21,
+  "stability": {
+    "crashed": 0,
+    "steps_before_crash": [
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000
+    ],
+    "median_steps_before_crash": 10000.0
+  },
+  "temperature": {
+    "T_model_second_half_K": 293.4840943186498,
+    "rel_err": 0.057523328330685
+  },
+  "bonds": {
+    "mean_abs_err_A": 0.0024864389561116695,
+    "max_abs_err_A": 0.00932621955871582,
+    "std_ratio_median": 0.9677816033363342,
+    "std_ratio_range": [
+      0.8198336362838745,
+      17797.6015625
+    ]
+  },
+  "pair_distance": {
+    "l1": 0.05886843526548323
+  },
+  "momentum": {
+    "max_linear_momentum_amu_A_fs": 2.6763687044020868e-08,
+    "max_angular_momentum_drift_amu_A2_fs": 0.7688274816238196
+  },
+  "vacf": {
+    "first_zero_model_fs": 18.272183841786475,
+    "first_zero_gt_fs": 76.79254339480755,
+    "first_zero_rel_err": 0.7620578374667824,
+    "vdos_l1": 0.3364511717092732,
+    "nyquist_cm1": 833.9102379953802
+  },
+  "speed": {
+    "wall_s": 1400.9024267196655,
+    "ns_per_day_all_rollouts": 185.02359269013422,
+    "device": "NVIDIA A100-SXM4-40GB"
+  },
+  "criteria": {
+    "no_crash": true,
+    "temperature_5pct": false,
+    "bond_mean_err_0.01A": true,
+    "bond_std_ratio_0.5_2": true,
+    "all_pass": false
+  }
+}

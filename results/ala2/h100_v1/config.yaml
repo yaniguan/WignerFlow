@@ -1,0 +1,77 @@
+data_dir: data/ala2
+eval:
+  every: 2000
+  rollout_starts: 6
+  rollout_starts_select: 6
+  rollout_steps: 1000
+  rollout_steps_select: 2000
+  sampling_steps: 10
+  val_batches: 20
+k: 3
+model:
+  arch: equi
+  channels: 64
+  cutoff: 6.0
+  head: flow
+  heads: 8
+  lmax: 2
+  max_bond_hops: 0
+  n_denoiser: 2
+  n_ff_types: 0
+  n_fusion: 2
+  n_rbf: 32
+  n_spatial: 2
+  neighbor_method: auto
+  parity: true
+  repulsion_prior:
+    enabled: true
+    n_iter: 2
+    percentile: 0.5
+    rmin_scale: 0.9
+    strength: 0.4
+    width: 0.08
+  target: residual
+  target_scaling: mass
+  use_charges: false
+  use_velocity: true
+name: ala2_h100_v1
+out_dir: results/ala2/h100_v1
+seed: 1
+stride_steps: 10
+train:
+  amp: bf16
+  backprop: truncated
+  batch_size: 16
+  ckpt_minutes: 15
+  constrained_dof: true
+  ema_decay: 0.999
+  grad_clip: 0.5
+  loss_spike_factor: 5.0
+  lr: 0.0003
+  matmul_precision: high
+  noise_schedule:
+  - - 0
+    - 0.015
+  - - 40000
+    - 0.005
+  overlap_penalty:
+    rmin_scale: 0.95
+    weight: 0.1
+  rewarmup_steps: 1000
+  start_every: 1
+  steps: 40000
+  unroll:
+  - - 0
+    - 1
+  - - 10000
+    - 2
+  - - 20000
+    - 4
+  unroll_loss_weights:
+  - 1.0
+  - 1.0
+  - 1.0
+  - 1.0
+  unroll_sampling_steps: 2
+  warmup: 1000
+  workers: 4

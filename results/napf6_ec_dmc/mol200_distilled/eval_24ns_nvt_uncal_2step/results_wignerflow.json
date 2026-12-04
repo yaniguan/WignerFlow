@@ -1,0 +1,100 @@
+{
+  "system_properties": {
+    "density [g/cm3]": 1.2363453752135454,
+    "conductivity_self [mS/cm]": 0.6708874316261143,
+    "conductivity_self_se [mS/cm]": 0.03768830390559407,
+    "conductivity_total [mS/cm]": 0.369307951787808,
+    "conductivity_total_se [mS/cm]": 0.086986771738795,
+    "ionicity": 0.5504767780381127,
+    "transference_plus_NE": 0.3876913161119938,
+    "alpha_cation": 0.8342417857163162
+  },
+  "diffusion_data": [
+    {
+      "species": "S00",
+      "diffusion_coefficient_1e-10_m2_s": 0.024303517275860304,
+      "std_err_1e-10_m2_s": 0.000858076397250278,
+      "diffusion_cm2_s": 2.4303517275860307e-07,
+      "alpha": 0.8865164620761271
+    },
+    {
+      "species": "S01",
+      "diffusion_coefficient_1e-10_m2_s": 0.01992083538134704,
+      "std_err_1e-10_m2_s": 0.001245836657742781,
+      "diffusion_cm2_s": 1.992083538134704e-07,
+      "alpha": 0.8513674609332409
+    },
+    {
+      "species": "cation",
+      "diffusion_coefficient_1e-10_m2_s": 0.0075513609179924425,
+      "std_err_1e-10_m2_s": 0.0006140842550439404,
+      "diffusion_cm2_s": 7.551360917992443e-08,
+      "alpha": 0.8342417857163162
+    },
+    {
+      "species": "anion",
+      "diffusion_coefficient_1e-10_m2_s": 0.01192640555282284,
+      "std_err_1e-10_m2_s": 0.0005649771811845444,
+      "diffusion_cm2_s": 1.1926405552822842e-07,
+      "alpha": 0.8327465566407154
+    }
+  ],
+  "cluster": [
+    {
+      "size": 0,
+      "category": "SSIP",
+      "fraction": 0.78125
+    },
+    {
+      "size": 1,
+      "category": "CIP",
+      "fraction": 0.179375
+    },
+    {
+      "size": 2,
+      "category": "AGG",
+      "fraction": 0.039375
+    }
+  ],
+  "_cutoff": 6.0,
+  "n_rollouts": 8,
+  "n_frames": 3000,
+  "sum_Nq2": 80.0,
+  "cubic_box_length [angstrom]": 41.68220901489256,
+  "components": [
+    "S00",
+    "S01",
+    "cation",
+    "anion"
+  ],
+  "vs_experiment": {
+    "exp_sigma_mS_cm": 8.6,
+    "rel_err_total_pct": -95.70572149083942,
+    "rel_err_self_pct": -92.19898335318472
+  },
+  "temperature": {
+    "T_ground_truth_K": 297.0063074822472,
+    "T_model_second_half_K": 145.70799261182472,
+    "rel_err": 0.5094111170668184
+  },
+  "train_step": 22000,
+  "resolution": "molecular",
+  "crashed_rollouts": 0,
+  "speed": {
+    "wall_s": 3322.738101243973,
+    "batch_replicas": 8,
+    "sampling_steps": 2,
+    "stride_fs": 200.0,
+    "save_every": 5,
+    "ns_per_day_per_rollout": 78.00795371231943,
+    "ns_per_day_all_rollouts": 624.0636296985555,
+    "device": "NVIDIA RTX PRO 6000 Blackwell Server Edition"
+  },
+  "vs_mu_pff": {
+    "mu_pff_sigma_total_mS_cm": null,
+    "mu_pff_sigma_self_mS_cm": null,
+    "mu_pff_density_g_cm3": 1.251943,
+    "wf_sigma_total_mS_cm": 0.369307951787808,
+    "wf_sigma_total_se_mS_cm": 0.086986771738795
+  }
+}
