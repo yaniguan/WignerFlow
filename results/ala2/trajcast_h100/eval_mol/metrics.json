@@ -1,0 +1,29 @@
+{
+  "run": "results/ala2/trajcast_h100",
+  "checkpoint": "best_stable.pt",
+  "system": "ala2",
+  "train_step": 4000,
+  "head": "regression",
+  "target": "residual",
+  "stride_fs": 20.0,
+  "steps": 10000,
+  "n_rollouts": 3,
+  "seeds_per_start": 1,
+  "switches": {
+    "S4_project_constraints": false,
+    "S6_thermostat_tau_fs": 0.0,
+    "zero_angular_momentum": true
+  },
+  "T_ground_truth_K": 299.7477184491871,
+  "n_bonds": 21,
+  "stability": {
+    "crashed": 3,
+    "steps_before_crash": [
+      40,
+      60,
+      90
+    ],
+    "median_steps_before_crash": 60.0
+  },
+  "note": "every rollout crashed; structural and dynamical metrics skipped"
+}

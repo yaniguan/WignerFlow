@@ -1,0 +1,83 @@
+{
+  "run": "results/ala2/h100_v1",
+  "checkpoint": "best_stable.pt",
+  "system": "ala2",
+  "train_step": 22000,
+  "head": "flow",
+  "target": "residual",
+  "stride_fs": 20.0,
+  "steps": 10000,
+  "n_rollouts": 15,
+  "seeds_per_start": 5,
+  "switches": {
+    "S4_project_constraints": false,
+    "S6_thermostat_tau_fs": 0.0,
+    "zero_angular_momentum": true
+  },
+  "T_ground_truth_K": 299.7477184491871,
+  "n_bonds": 21,
+  "stability": {
+    "crashed": 0,
+    "steps_before_crash": [
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000
+    ],
+    "median_steps_before_crash": 10000.0
+  },
+  "temperature": {
+    "T_model_second_half_K": 316.66165830762804,
+    "rel_err": 0.05642725137642093
+  },
+  "bonds": {
+    "mean_abs_err_A": 0.0003803911677096039,
+    "max_abs_err_A": 0.0019191503524780273,
+    "std_ratio_median": 1865.8487548828125,
+    "std_ratio_range": [
+      0.9590919017791748,
+      5062.07177734375
+    ]
+  },
+  "pair_distance": {
+    "l1": 0.03589853313025241
+  },
+  "momentum": {
+    "max_linear_momentum_amu_A_fs": 2.4694768717739637e-08,
+    "max_angular_momentum_drift_amu_A2_fs": 0.5932267994039251
+  },
+  "vacf": {
+    "first_zero_model_fs": 38.99918376511634,
+    "first_zero_gt_fs": 76.33324576338235,
+    "first_zero_rel_err": 0.4890930763509528,
+    "vdos_l1": 0.06876640866455985,
+    "nyquist_cm1": 833.9102379953802
+  },
+  "ramachandran": {
+    "js_model_vs_matched_gt_window": 0.02889404123889862,
+    "js_gt_vs_gt_own_spread": 0.02806279321146783
+  },
+  "speed": {
+    "wall_s": 498.7279531955719,
+    "ns_per_day_all_rollouts": 519.7222219833283,
+    "device": "NVIDIA RTX PRO 6000 Blackwell Server Edition"
+  },
+  "criteria": {
+    "no_crash": true,
+    "temperature_5pct": false,
+    "bond_mean_err_0.01A": true,
+    "bond_std_ratio_0.5_2": false,
+    "all_pass": false
+  }
+}

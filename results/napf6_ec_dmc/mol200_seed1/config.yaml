@@ -1,0 +1,78 @@
+data_dir: data/napf6_ec_dmc_mol200
+eval:
+  every: 2000
+  rollout_starts: 4
+  rollout_starts_select: 4
+  rollout_steps: 500
+  rollout_steps_select: 1000
+  sampling_steps: 4
+  val_batches: 16
+k: 3
+model:
+  arch: equi
+  channels: 80
+  cutoff: 9.0
+  gradient_checkpointing: true
+  head: flow
+  heads: 8
+  lmax: 2
+  max_bond_hops: 0
+  n_denoiser: 2
+  n_ff_types: auto
+  n_fusion: 2
+  n_rbf: 32
+  n_spatial: 2
+  neighbor_method: auto
+  parity: true
+  repulsion_prior:
+    enabled: true
+    n_iter: 2
+    percentile: 0.2
+    rmin_scale: 0.9
+    strength: 0.5
+    width: 0.15
+  target: residual
+  target_scaling: mass
+  use_charges: true
+  use_velocity: true
+name: napf6_ec_dmc_mol200_h100
+out_dir: results/napf6_ec_dmc/mol200_seed1
+seed: 1
+stride_steps: 2
+train:
+  amp: bf16
+  backprop: truncated
+  batch_size: 8
+  ckpt_minutes: 15
+  ema_decay: 0.999
+  grad_clip: 0.5
+  loss_spike_factor: 5.0
+  lr: 0.00025
+  matmul_precision: high
+  noise_schedule:
+  - - 0
+    - 0.02
+  - - 30000
+    - 0.005
+  overlap_penalty:
+    rmin_scale: 0.94
+    weight: 0.1
+  rewarmup_steps: 800
+  start_every: 1
+  steps: 30000
+  unroll:
+  - - 0
+    - 1
+  - - 10000
+    - 2
+  - - 20000
+    - 4
+  unroll_loss_weights:
+  - 1.0
+  - 1.0
+  - 1.0
+  - 1.0
+  unroll_sampling_steps: 2
+  verlet_skin: 1.2
+  warmup: 1200
+  workers: 4

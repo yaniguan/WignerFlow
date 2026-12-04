@@ -12,6 +12,21 @@ import torch
 from equitraj.units import AMU_A2_PER_FS2_TO_KJ_PER_MOL, KB
 
 
+def energy_rescale(vel, masses, u_current, e_target, max_scale=2.0):
+    """FlashMD-style momentum rescaling (switch S5): scale `vel` (B, N, 3) so U_current + K(alpha * vel) = E_target."""
+    if max_scale < 1.0:
+        raise ValueError(f"max_scale must be >= 1.0, got {max_scale}")
+    v = vel.double()
+    m = masses.to(device=v.device, dtype=torch.float64)
+    u = torch.as_tensor(u_current, device=v.device, dtype=torch.float64)
+    e0 = torch.as_tensor(e_target, device=v.device, dtype=torch.float64)
+    k = 0.5 * torch.einsum("n,bnd->b", m, v ** 2) * AMU_A2_PER_FS2_TO_KJ_PER_MOL
+    k_des = (e0 - u).clamp_min(0.0)
+    raw = torch.where(k > 1e-30, torch.sqrt(k_des / k.clamp_min(1e-30)), torch.ones_like(k))
+    scale = raw.clamp(min=1.0 / max_scale, max=max_scale)
+    return (v * scale[:, None, None]).to(vel.dtype), scale.float()
+
+
 def csvr(vel, masses, t_target, tau_fs, dt_fs, dof, generator=None):
     """Rescale velocities (B, N, 3) so that the kinetic energy relaxes to t_target with time constant tau.
 

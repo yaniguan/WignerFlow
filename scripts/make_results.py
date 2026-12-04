@@ -149,6 +149,52 @@ def molecule_eval_rows():
     return rows
 
 
+def electrolyte_eval_rows():
+    rows = []
+    for path in sorted(glob.glob("results/*/*/*/results_wignerflow.json")):
+        parts = Path(path).parts
+        m = _read_json(path)
+        name = f"{parts[1]}/{parts[2]} ({parts[3]})"
+        sp_speed = m.get("speed", {})
+        b_rep = int(sp_speed.get("batch_replicas", m.get("n_rollouts", 0)))
+        s_steps = sp_speed.get("sampling_steps", "?")
+        stride = sp_speed.get("stride_fs")
+        stride_str = f"{stride:.0f}" if stride is not None else "?"
+        ns_all = sp_speed.get("ns_per_day_all_rollouts")
+        ns_one = sp_speed.get("ns_per_day_per_rollout")
+        dev = str(sp_speed.get("device", "")).replace("NVIDIA ", "").replace(" Server Edition", "")
+        speed_str = f"{fmt(ns_all, '.1f')} ({fmt(ns_one, '.1f')}/traj, {dev})" if ns_all is not None else "–"
+        if m.get("status") == "all_crashed":
+            rows.append(
+                f"| {name} | ? | {stride_str} | {s_steps} | 0/{b_rep} | **all crashed** | – | – | – | – | {speed_str} |"
+            )
+            continue
+        crashed = int(m.get("crashed_rollouts", 0))
+        ok_cnt = int(m.get("n_rollouts", b_rep - crashed))
+        tot_cnt = ok_cnt + crashed
+        temp = m.get("temperature", {})
+        t_m = temp.get("T_model_second_half_K")
+        t_gt = temp.get("T_ground_truth_K")
+        t_str = f"{t_m:.1f} / {t_gt:.1f}" if (t_m is not None and t_gt is not None) else "–"
+        sys_p = m.get("system_properties", {})
+        sig_tot = sys_p.get("conductivity_total [mS/cm]")
+        sig_se = sys_p.get("conductivity_total_se [mS/cm]")
+        sig_str = f"{sig_tot:.2f} ± {sig_se:.2f}" if (sig_tot is not None and sig_se is not None) else fmt(sig_tot)
+        vs_exp = m.get("vs_experiment", {})
+        err_pct = vs_exp.get("rel_err_total_pct")
+        err_str = f"{err_pct:+.1f}%" if err_pct is not None else "–"
+        cl = {c["category"]: c["fraction"] for c in m.get("cluster", [])}
+        cl_str = (
+            f"{100 * cl.get('SSIP', 0):.1f} / {100 * cl.get('CIP', 0):.1f} / {100 * cl.get('AGG', 0):.1f}%"
+            if cl else "–"
+        )
+        rows.append(
+            f"| {name} | {m.get('resolution', '?')} | {stride_str} | {s_steps} | {ok_cnt}/{tot_cnt} | "
+            f"{t_str} | {sig_str} | {err_str} | {fmt(sys_p.get('ionicity'), '.3f')} | {cl_str} | {speed_str} |"
+        )
+    return rows
+
+
 def stability_figure(path="results/argon/stability_vs_step.png"):
     """Validation rollouts (1000 steps, every 2000 training steps) of the flow-head residual runs, one line per seed.
 
@@ -228,6 +274,18 @@ def main():
             "| Run | Head | Attention | Seed | Stride (fs) | Rollouts × steps | Not crashed | T model / truth (K) | Bond MAE (Å) | h(r) MAE | VDOS cosine | VDOS L1 | Ramachandran JS | Criteria |",
             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
             *mol_rows,
+        ]
+    elec_rows = electrolyte_eval_rows()
+    if elec_rows:
+        lines += [
+            "",
+            "## Polarizable electrolyte model rollouts (NaPF6 in EC:DMC, 298.15 K)",
+            "",
+            "Evaluated by `scripts/evaluate_electrolyte.py` on held-out `best-napf6-ec-dmc-m4a__r2` (`8,264` AMOEBA-like polarizable sites with `2,120` lone-pair virtual sites folded onto parent heavy atoms; experimental conductivity `8.60 mS/cm`; `MU-PFF` explicit polarizable MD `7.19 mS/cm` (`−16.4%`) at `34.7–69.2 ns/day`; `ByteFF-pol` `12.98 mS/cm` (`+50.9%`)).",
+            "",
+            "| Run | Resolution | Stride (fs) | ODE steps | Not crashed | T model / truth (K) | σ_total (mS/cm) | vs 8.60 mS/cm | Ionicity | SSIP / CIP / AGG | Throughput ns/day |",
+            "|---|---|---|---|---|---|---|---|---|---|---|",
+            *elec_rows,
         ]
     lines += [
         "",
