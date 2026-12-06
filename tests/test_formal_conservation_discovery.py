@@ -15,7 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from benchmarks.formal_100x_transport_discovery import run_benchmark  # noqa: E402
+from benchmarks.formal_transport_discovery import run_benchmark  # noqa: E402
 from equitraj.formal_conservation_discovery import (  # noqa: E402
     CoupledNoiseTransportEstimator,
     FormalConservationDiscoveryGate,

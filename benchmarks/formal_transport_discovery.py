@@ -221,7 +221,7 @@ def run_benchmark(
     try_again_summary = _run_try_again_benchmark(gate, n_cases=12, seed=seed)
 
     return {
-        "benchmark": "formal_100x_transport_discovery",
+        "benchmark": "formal_transport_discovery",
         "pool_size": len(pool),
         "confirmation_steps": confirmation_steps,
         "short_window_steps": short_window_steps,

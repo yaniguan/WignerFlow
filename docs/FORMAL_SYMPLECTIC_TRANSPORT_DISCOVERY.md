@@ -40,7 +40,7 @@ Reproduce via:
 
 ```bash
 python -m wignerflow.formal_conservation_discovery
-python benchmarks/formal_100x_transport_discovery.py
+python benchmarks/formal_transport_discovery.py
 ```
 
 | Metric | Unpruned Long-Trajectory MD | Formal Conservation + Short-Window Gate | Result |
