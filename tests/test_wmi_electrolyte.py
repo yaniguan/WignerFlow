@@ -9,6 +9,7 @@ Includes both a self-contained synthetic WMI fixture (runs on Linux CI) and live
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import h5py
@@ -28,14 +29,15 @@ from equitraj.dataset import TrajWindows
 from equitraj.electrolyte import reduce_wmi_frames
 from scripts import make_1step_exact
 
-REAL_BUILD_ROOT = Path(r"c:\Users\yanig\ws\02_ses\02_Na_MD\build_outputs")
+# Optional real WMI build outputs for integration checks; tests skip when absent.
+REAL_BUILD_ROOT = Path(os.environ.get("WIGNERFLOW_WMI_BUILD_ROOT", "data/wmi/build_outputs"))
 REAL_DIRS = [
     REAL_BUILD_ROOT / "best-napf6-ec-dmc-m4a__r1-npt",
     REAL_BUILD_ROOT / "best-napf6-ec-dmc-m4a__r1",
     REAL_BUILD_ROOT / "best-napf6-ec-dmc-m4a__r2",
 ]
 REAL_RESULTS_MU = Path(
-    r"c:\Users\yanig\ws\02_ses\02_Na_MD\_gate_dt2\best-napf6-ec-dmc-m4a__r1-npt\md-analysis\output\results_mu.json"
+    os.environ.get("WIGNERFLOW_WMI_RESULTS_MU", "data/wmi/best-napf6-ec-dmc-m4a__r1-npt/results_mu.json")
 )
 
 

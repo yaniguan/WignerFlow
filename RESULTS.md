@@ -47,37 +47,6 @@ Evaluated by `scripts/evaluate_molecule.py` with covalent bond-rupture checks (`
 | Run | Head | Attention | Seed | Stride (fs) | Rollouts × steps | Not crashed | T model / truth (K) | Bond MAE (Å) | h(r) MAE | VDOS cosine | VDOS L1 | Ramachandran JS | Criteria |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | ala2/B_S3a_v1_bonds, step 14000 | flow | v1 | 1 | 20 | 15 × 10000 | 13/15 | 289.3 / 299.7 (-3.5%) | 0.00144 | 0.0605 | 0.832 | 0.272 | 0.0631 (gt 0.0281) | **fail** |
-| ala2/h100_v1, step 22000 | flow | ? | 1 | 20 | 15 × 10000 | 15/15 | 316.7 / 299.7 (+5.6%) | 0.00038 | 0.0359 | – | 0.0688 | 0.0289 (gt 0.0281) | **fail** |
-| ala2/h100_v1 (eval_mol_rattle), step 22000 | flow | ? | 1 | 20 | 15 × 10000 | 15/15 | 315.4 / 299.7 (+5.2%) | 0.000225 | 0.0315 | – | 0.0662 | 0.0295 (gt 0.0281) | **fail** |
-| ala2/trajcast_h100, step 4000 | regression | ? | 1 | 20 | 3 × 10000 | 0/3 | – / 299.7 (–) | – | – | – | – | – | – |
-| aspirin/h100_v1, step 12000 | flow | ? | 1 | 20 | 15 × 10000 | 15/15 | 293.5 / 311.4 (-5.8%) | 0.00249 | 0.0589 | – | 0.336 | – | **fail** |
-| aspirin/trajcast_h100, step 10000 | regression | ? | 1 | 20 | 3 × 10000 | 0/3 | – / 311.4 (–) | – | – | – | – | – | – |
-
-## Polarizable electrolyte model rollouts (NaPF6 in EC:DMC, 298.15 K)
-
-Evaluated by `scripts/evaluate_electrolyte.py` on held-out `best-napf6-ec-dmc-m4a__r2` (`8,264` AMOEBA-like polarizable sites with `2,120` lone-pair virtual sites folded onto parent heavy atoms; experimental conductivity `8.60 mS/cm`; `MU-PFF` explicit polarizable MD `7.19 mS/cm` (`−16.4%`) at `34.7–69.2 ns/day`; `ByteFF-pol` `12.98 mS/cm` (`+50.9%`)).
-
-| Run | Resolution | Stride (fs) | ODE steps | Not crashed | T model / truth (K) | σ_total (mS/cm) | vs 8.60 mS/cm | Ionicity | SSIP / CIP / AGG | Throughput ns/day |
-|---|---|---|---|---|---|---|---|---|---|---|
-| napf6_ec_dmc/atom20_seed1 (eval_electrolyte) | all_atom | 20 | 2 | 4/4 | – | 122.55 ± 56.03 | +1325.0% | 0.723 | 73.4 / 20.9 / 5.7% | 4.9 (1.2/traj, RTX PRO 6000 Blackwell) |
-| napf6_ec_dmc/mol200_298k_cal_1step (eval_64ns) | molecular | 200 | 1 | 16/16 | 298.2 / 297.0 | 5.69 ± 1.13 | -33.9% | 0.430 | 78.6 / 18.3 / 3.0% | 724.2 (45.3/traj, RTX PRO 6000 Blackwell) |
-| napf6_ec_dmc/mol200_298k_cal_1step_exact (eval_64ns) | molecular | 200 | 1 | 16/16 | 298.2 / 297.0 | 10.87 ± 1.61 | +26.4% | 0.714 | 78.6 / 17.9 / 3.5% | 725.0 (45.3/traj, RTX PRO 6000 Blackwell) |
-| napf6_ec_dmc/mol200_298k_cal_2step (eval_64ns) | molecular | 200 | 2 | 16/16 | 298.2 / 297.0 | 9.73 ± 1.94 | +13.2% | 0.662 | 79.1 / 17.5 / 3.4% | 589.2 (36.8/traj, RTX PRO 6000 Blackwell) |
-| napf6_ec_dmc/mol200_calibrated (eval_64ns) | ? | 200 | 2 | 0/16 | **all crashed** | – | – | – | – | 536.8 (33.5/traj, RTX PRO 6000 Blackwell) |
-| napf6_ec_dmc/mol200_distilled (eval_24ns_298k_uncal_1step) | molecular | 200 | 1 | 8/8 | 298.0 / 297.0 | 10.83 ± 2.65 | +25.9% | 0.661 | 77.5 / 19.5 / 3.0% | 722.7 (90.3/traj, RTX PRO 6000 Blackwell) |
-| napf6_ec_dmc/mol200_distilled (eval_24ns_298k_uncal_2step) | molecular | 200 | 2 | 8/8 | 298.0 / 297.0 | 9.23 ± 2.95 | +7.3% | 0.556 | 76.5 / 19.6 / 3.9% | 582.3 (72.8/traj, RTX PRO 6000 Blackwell) |
-| napf6_ec_dmc/mol200_distilled (eval_24ns_nvt_uncal_1step) | molecular | 200 | 1 | 8/8 | 134.5 / 297.0 | 0.38 ± 0.09 | -95.6% | 0.509 | 77.0 / 18.4 / 4.6% | 828.3 (103.5/traj, H200) |
-| napf6_ec_dmc/mol200_distilled (eval_24ns_nvt_uncal_2step) | molecular | 200 | 2 | 8/8 | 145.7 / 297.0 | 0.37 ± 0.09 | -95.7% | 0.550 | 78.1 / 17.9 / 3.9% | 624.1 (78.0/traj, RTX PRO 6000 Blackwell) |
-| napf6_ec_dmc/mol200_distilled (eval_24ns_uncal_1step) | molecular | 200 | 1 | 8/8 | 115.6 / 297.0 | 0.52 ± 0.19 | -93.9% | 0.768 | 78.0 / 18.2 / 3.8% | 675.0 (84.4/traj, RTX PRO 6000 Blackwell) |
-| napf6_ec_dmc/mol200_distilled (eval_24ns_uncal_2step) | molecular | 200 | 2 | 8/8 | 127.8 / 297.0 | 0.39 ± 0.18 | -95.5% | 0.734 | 78.2 / 16.6 / 5.2% | 585.1 (73.1/traj, RTX PRO 6000 Blackwell) |
-| napf6_ec_dmc/mol200_seed1 (eval_24ns_uncal) | molecular | 200 | 4 | 8/8 | 144.1 / 297.0 | 0.94 ± 0.18 | -89.1% | 1.018 | 80.2 / 17.7 / 2.1% | 462.6 (57.8/traj, RTX PRO 6000 Blackwell) |
-| napf6_ec_dmc/polar100_calibrated (eval_32ns) | polar_beads | 100 | 2 | 16/16 | – | 3.49 ± 0.93 | -59.4% | 0.551 | 79.3 / 17.2 / 3.5% | 72.3 (4.5/traj, L40S) |
-| napf6_ec_dmc/polar100_ratio_cal (eval_12ns) | polar_beads | 100 | 2 | 8/8 | 636.4 / 264.5 | 8687.45 ± 1518.10 | +100916.8% | 0.242 | 73.3 / 18.7 / 7.9% | 154.3 (19.3/traj, RTX PRO 6000 Blackwell) |
-| napf6_ec_dmc/polar100_seed1 (eval_12ns_298k_uncal) | polar_beads | 100 | 2 | 8/8 | 264.4 / 264.5 | 28352.67 ± 8860.40 | +329582.2% | 2.245 | 75.6 / 19.5 / 4.9% | 154.6 (19.3/traj, RTX PRO 6000 Blackwell) |
-| napf6_ec_dmc/polar100_seed1 (eval_12ns_uncal) | polar_beads | 100 | 2 | 8/8 | 49.9 / 264.5 | 1.79 ± 0.37 | -79.2% | 0.589 | 78.2 / 16.8 / 5.1% | 155.1 (19.4/traj, RTX PRO 6000 Blackwell) |
-| napf6_ec_dmc/trajcast_mol200_seed1 (eval_40ns) | molecular | 200 | 1 | 4/4 | – | 5.20 ± 2.48 | -39.6% | 0.666 | 98.1 / 1.9 / 0.1% | 715.9 (179.0/traj, RTX A6000) |
-| napf6_ec_dmc/trajcast_mol200_seed1 (eval_40ns_298k) | molecular | 200 | 1 | 4/4 | 298.2 / 297.0 | 814.73 ± 167.43 | +9373.6% | 0.163 | 84.1 / 13.7 / 2.2% | 2342.7 (585.7/traj, RTX PRO 6000 Blackwell) |
-| napf6_ec_dmc/trajcast_mol200_seed1 (eval_40ns_nvt) | molecular | 200 | 1 | 4/4 | 49.3 / 297.0 | 128.90 ± 46.98 | +1398.9% | 0.365 | 93.3 / 6.0 / 0.7% | 2548.7 (637.2/traj, RTX PRO 6000 Blackwell) |
 
 ## Reading the `kinematics` and `energy` diagnostics (`metrics.json`)
 
