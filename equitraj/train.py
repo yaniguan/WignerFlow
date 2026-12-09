@@ -10,7 +10,8 @@ replay the opening batches. Each checkpoint is written under /tmp first, then co
 out_dir, and retried if that folder disappears (a Google Drive unmount). Model selection uses
 short validation rollouts, not the loss:
 best.pt by legacy_score, best_stable.pt by selection_score (stability first). Optional stability
-options (repulsion prior, noise schedule, unroll weights, overlap penalty) are set in the YAML config.
+options (repulsion prior, noise schedule, unroll weights, overlap penalty, O(3) augmentation) are set in the
+YAML config.
 """
 
 import argparse
@@ -32,6 +33,7 @@ import yaml
 from torch.utils.checkpoint import checkpoint
 
 from equitraj import analysis, so3
+from equitraj.augment import augment_batch
 from equitraj.dataset import TrajWindows, compute_stats
 from equitraj.ema import ExponentialMovingAverage, configure_matmul_precision
 from equitraj.layers import ATTENTION_VERSION
@@ -39,7 +41,7 @@ from equitraj.model import EquiTraj, make_model
 from equitraj.monitor import REASONS
 from equitraj.neighbors import VerletList
 from equitraj.pair_masks import exclusions_from_bonds
-from equitraj.prior import estimate_rmin, overlap_penalty
+from equitraj.prior import estimate_rmin, overlap_penalty, resolve_min_dist
 from equitraj.rollout import rollout, temperature
 
 
@@ -902,6 +904,10 @@ def main():
     val_t_min, defaulted_t_min = resolve_eval_t_min(ec, t_ref)
     if defaulted_t_min:
         print(json.dumps({"eval_t_min_K": val_t_min, "default_applied": True, "rule": "T_ref / 3"}), flush=True)
+    # overlap crash threshold of the validation rollouts (and so of checkpoint selection): eval.min_dist_A,
+    # else 0.75 x the data contact distance for periodic systems, else 0.5 A (issue #109)
+    val_min_dist, val_min_dist_rule = resolve_min_dist(None, ec, val_ds)
+    print(json.dumps({"eval_min_dist_A": val_min_dist, "rule": val_min_dist_rule}), flush=True)
     last_ckpt, t_start, running = time.time(), time.time(), []
     rewarmup = int(tc.get("rewarmup_steps", 0))
     gnorms = []
@@ -923,7 +929,7 @@ def main():
                 diags = []
                 bc_on = bool(ec.get("bond_checks", False))
                 bc_dev = float(ec.get("max_bond_dev", 0.5))
-                bc_min_d = float(ec.get("min_dist", 0.5))
+                bc_min_d = val_min_dist
                 metrics.update(validation_rollout(model, val_ds, ec.get("rollout_starts", 4), ec.get("rollout_steps", 500),
                                                   ec.get("sampling_steps", 10), device, t_ref, diag_sink=diags,
                                                   n_constraints=n_con, t_min=val_t_min,
@@ -976,6 +982,10 @@ def main():
                 break
             pos, vel = pos.to(device), vel.to(device)
             box = box.to(device) if train_ds.periodic else None
+            if tc.get("augment_o3", False):
+                # random rotation (+ reflection) of each whole window and its box: lets the plain baseline
+                # learn the symmetry from data (issue #125); a no-op in distribution for EquiTraj
+                pos, vel, box = augment_batch(pos, vel, box, reflections=tc.get("augment_reflections", True))
             m = unroll_length(tc["unroll"], step)
             lr_now = lr_at(step) * lr_scale_after_switch(step, last_switch_step(tc["unroll"], step), rewarmup)
             for g in opt.param_groups:

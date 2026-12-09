@@ -617,9 +617,14 @@ class EquiTraj(nn.Module):
 
 
 def make_model(n_types, k, stride_fs, **cfg):
-    """Build the model named by cfg["arch"]: "equi" (default, EquiTraj) or "plain" (non-equivariant baseline)."""
+    """Build the model named by cfg["arch"]: "equi" (default, EquiTraj), "plain" (non-equivariant baseline) or
+    "genfunc" (symplectic generating-function head, equitraj/genfunc.py)."""
     cfg = dict(cfg)
     arch = cfg.pop("arch", "equi")
+    if arch == "genfunc":
+        from equitraj.genfunc import GenFuncTraj  # noqa: PLC0415
+
+        return GenFuncTraj(n_types=n_types, k=k, stride_fs=stride_fs, **cfg)
     if arch == "plain":
         from equitraj.baselines import PlainTraj  # noqa: PLC0415
 

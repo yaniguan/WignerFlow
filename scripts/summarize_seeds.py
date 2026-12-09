@@ -29,7 +29,8 @@ COLUMNS = [("T error", lambda m: m.get("temperature", {}).get("rel_err"), 100, "
 def summarize(metrics):
     n = len(metrics)
     stable = [m for m in metrics if m["stability"]["crashed"] == 0]
-    passed = [m for m in metrics if m.get("v0_verdict", {}).get("all_pass")]
+    # a "not applicable (...)" string verdict (short run or thermostat, see equitraj/verdict.py) never counts
+    passed = [m for m in metrics if isinstance(m.get("v0_verdict"), dict) and m["v0_verdict"].get("all_pass")]
     out = {"n_seeds": n,
            "stable_seeds": len(stable), "stable_ci95": wilson_interval(len(stable), n),
            "all_pass_seeds": len(passed), "all_pass_ci95": wilson_interval(len(passed), n),

@@ -15,6 +15,8 @@ if ROOT not in sys.path:
 
 import yaml
 
+from equitraj.verdict import v0_status
+
 
 def _read_json(path):
     with open(path, encoding="utf-8") as fh:
@@ -60,6 +62,56 @@ def _gt_energy_drifts():
     return drifts
 
 
+# data directory that results/<system>/ground_truth/metrics.json (the NVE drift column) was computed from
+GT_DRIFT_DATA_DIR = {"argon": "data/argon", "ala2": "data/ala2", "aspirin": "data/aspirin"}
+_OPENMM_PLATFORMS = {"cpu", "cuda", "opencl", "reference", "hip", "metal"}
+
+
+def ground_truth_label(m, system):
+    """'<data dir> (<generator>)' for the ground-truth set an evaluation was scored against.
+
+    The generator comes from data_config.platform when the metrics file stores it ("numpy" is the
+    pure-NumPy fallback, OpenMM platform names mean OpenMM); older files without data_config were
+    all scored against the OpenMM reference sets.
+    """
+    data_dir = m.get("data_dir") or GT_DRIFT_DATA_DIR.get(system, "?")
+    platform = str((m.get("data_config") or {}).get("platform", "")).lower()
+    if platform == "numpy":
+        gen = "NumPy"
+    elif platform in _OPENMM_PLATFORMS or not platform:
+        gen = "OpenMM"
+    else:
+        gen = platform
+    return f"{data_dir} ({gen})"
+
+
+def gt_drift_suffix(m, system, gt_drifts):
+    """' (gt X)' when the NVE drift comes from the same data set as the row, else names the other set."""
+    gt_d = gt_drifts.get(system)
+    if gt_d is None:
+        return ""
+    gt_dir = GT_DRIFT_DATA_DIR.get(system)
+    if m.get("data_dir") in (None, gt_dir):
+        return f" (gt {fmt(gt_d)})"
+    return f" (gt {fmt(gt_d)} from {gt_dir}, not this set)"
+
+
+def overlap_cell(st):
+    """Overlap crash threshold used by the row and the closest pair seen over all rollouts (issue #109)."""
+    thr = st.get("min_dist_A")
+    if thr is None:
+        return "0.5 Å (fixed); min d not stored"
+    dmins = [d for d in st.get("min_pair_distance_per_rollout") or [] if d is not None]
+    return f"{thr:.2f} Å; min d {fmt(min(dmins), '.2f') + ' Å' if dmins else '–'}"
+
+
+def v0_cell(m):
+    status = v0_status(m)
+    if isinstance(status, str):
+        return status.replace("not applicable", "n/a")
+    return fmt(status)
+
+
 def eval_rows():
     gt_drifts = _gt_energy_drifts()
     rows = []
@@ -72,7 +124,6 @@ def eval_rows():
             continue  # validation-set evaluations are only for choosing checkpoints
         if parts[3].startswith("eval_mol") or ("bonds" in m and "rdf" not in m):
             continue  # vacuum molecule evaluations are rendered in molecule_eval_rows()
-        v = m.get("v0_verdict", {})
         system = parts[1]
         name = f"{parts[1]}/{parts[2]}" + ("" if parts[3] == "eval" else f" ({parts[3]})") + f", step {m.get('train_step', '?')}"
         st = m["stability"]
@@ -87,8 +138,7 @@ def eval_rows():
         t_err = None if t_m is None else (t_m - m["T_ground_truth_K"]) / m["T_ground_truth_K"]
         en = m.get("energy")
         if isinstance(en, dict) and en.get("H_drift_kJ_mol_ns_dof_mean") is not None:
-            gt_d = gt_drifts.get(system)
-            gt_suffix = f" (gt {fmt(gt_d)})" if gt_d is not None else ""
+            gt_suffix = gt_drift_suffix(m, system, gt_drifts)
             h_drift_str = f"{fmt(en['H_drift_kJ_mol_ns_dof_mean'], '+.3g')}{gt_suffix}"
             du_str = fmt(en.get("U_model_minus_gt_per_atom"), "+.3g")
             dk_str = fmt(en.get("K_model_minus_gt_per_atom"), "+.3g")
@@ -98,12 +148,13 @@ def eval_rows():
             dk_str = "not measured"
         rows.append(
             f"| {name} | {m['head']} | {target} | {seed} | {m['stride_fs']:.0f} | {rollout_label} | "
-            f"{m['n_rollouts'] - st['crashed']}/{m['n_rollouts']} | "
+            f"{ground_truth_label(m, system)} | "
+            f"{m['n_rollouts'] - st['crashed']}/{m['n_rollouts']} | {overlap_cell(st)} | "
             f"{fmt(t_m, '.1f')} / {m['T_ground_truth_K']:.1f} ({fmt(t_err, '+.1%')}) | "
             f"{h_drift_str} | {du_str} | {dk_str} | "
             f"{fmt(m.get('rdf', {}).get('peak_pos_err_A'))} | {fmt(m.get('rdf', {}).get('peak_height_rel_err'))} | "
             f"{fmt(m.get('vacf', {}).get('first_zero_rel_err'))} | {fmt(m.get('diffusion', {}).get('rel_err'))} | "
-            f"{fmt(v.get('all_pass')) if v else '–'} |")
+            f"{v0_cell(m)} |")
     return rows
 
 
@@ -212,11 +263,16 @@ def main():
               "for earlier runs evaluated before the `energy` block was recorded; short CPU evaluations are labeled `(CPU)` "
               "and are distinct from the full `15 × 10000` GPU protocol). "
               "v0 criteria (argon): no crash (`T_ref / 3 <= T <= 3 T_ref`, no NaN, no overlap); |ΔT|/T < 5%; "
-              "RDF peak position < 0.05 Å; peak height < 10%; VACF first zero < 10%; D < 20%.", "",
-              "| Run | Head | Target | Seed | Stride (fs) | Rollouts × steps | Not crashed | T model / truth (K) | H drift (kJ/mol/ns/dof) | ΔU/atom (kJ/mol) | ΔK/atom (kJ/mol) | RDF peak pos (Å) | RDF peak height | VACF zero | D | v0 |",
-              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+              "RDF peak position < 0.05 Å; peak height < 10%; VACF first zero < 10%; D < 20%. "
+              "The v0 verdict applies only to the full model-only protocol (at least 15 rollouts × 10⁴ steps, no "
+              "thermostat); short CPU audits and thermostat (CSVR) runs show `n/a` and keep their per-criterion numbers. "
+              "`Ground truth` names the data set (and generator) each row is scored against; a `gt` drift from another "
+              "set says so. `Overlap rule` is the overlap crash threshold of the row (rows without a stored value used "
+              "the old fixed 0.5 Å) and the closest pair seen in any rollout.", "",
+              "| Run | Head | Target | Seed | Stride (fs) | Rollouts × steps | Ground truth | Not crashed | Overlap rule | T model / truth (K) | H drift (kJ/mol/ns/dof) | ΔU/atom (kJ/mol) | ΔK/atom (kJ/mol) | RDF peak pos (Å) | RDF peak height | VACF zero | D | v0 |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     rows = eval_rows()
-    lines += rows if rows else ["| (no evaluated models yet) |" + " |" * 15]
+    lines += rows if rows else ["| (no evaluated models yet) |" + " |" * 17]
     mol_rows = molecule_eval_rows()
     if mol_rows:
         lines += [

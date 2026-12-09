@@ -1,0 +1,27 @@
+# Ground truth for the 3 x 1000-step CPU audit of the released checkpoint
+# (results/argon/B_S3a_seed1/eval_step10000_cpu_3x1000). Same LJ argon system as
+# configs/data/argon.yaml, generated with the pure-NumPy fallback integrator:
+# 3 trajectories x 55 ps, all used as test, seeds 1000..1002.
+# This file reproduces the data_config recorded in that run's metrics.json.
+#   python scripts/gen_data.py --config configs/data/argon_eval_50ps.yaml
+# It is a different ground-truth set from data/argon (OpenMM, results/argon/ground_truth),
+# so its temperature and energy drift are not directly comparable with that set.
+system: argon
+temperature_K: 95.0
+dt_fs: 5.0
+save_every: 1
+force_every: 10
+friction_per_ps: 1.0
+constraint_tol: 0.000001
+npt_ps: 0.0
+equil_ps: 20.0
+production_ps: 55.0
+platform: numpy
+precision: double
+n_traj: 3
+seed0: 1000
+split:
+  train: []
+  val: []
+  test: [0, 1, 2]
+out_dir: data/argon_eval_50ps

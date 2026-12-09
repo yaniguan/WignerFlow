@@ -53,3 +53,61 @@ def csvr(vel, masses, t_target, tau_fs, dt_fs, dof, generator=None):
                 if kz > 0:
                     v_out[b_idx] = z * torch.sqrt(k_new[b_idx] / kz)
     return v_out.to(vel.dtype)
+
+
+# ---------------------------------------------------------------------------------------------------
+# Inference-time switch S7: FlashMD-style energy filter (issue #123).
+#
+# After every model step the center-of-mass-free velocities are rescaled globally so that
+# U_ref(x) + K(v) equals the total energy H(0) of the starting frame. U_ref is a reference potential:
+# the exact LJ force field (equitraj/energy.py, energy only) or a learned energy such as FF_S0.
+# Like CSVR, it is NOT part of the model, and because it needs U_ref it is a diagnostic, not a
+# replacement for the force-field-free rollout. Results that use it are labeled (metrics.json
+# "energy_filter", eval_efilter_* directories) and get no v0 verdict.
+# ---------------------------------------------------------------------------------------------------
+
+
+def energy_rescale(vel, masses, u_ref, h_target):
+    """Rescale COM-free velocities (B, N, 3) so that u_ref + K = h_target per system.
+
+    u_ref, h_target: (B,) in kJ/mol. The center-of-mass velocity is left unchanged.
+    Returns (v_out, fallback) where fallback (B,) bool marks systems with u_ref >= h_target (or zero
+    internal kinetic energy): no positive kinetic energy can match H, so their velocities are left
+    unchanged and the step is counted as a fallback.
+    """
+    v = vel.double()
+    m = masses.to(device=v.device, dtype=torch.float64)
+    v_com = torch.einsum("n,bnd->bd", m, v) / m.sum()
+    v_int = v - v_com[:, None, :]
+    k_int = 0.5 * torch.einsum("n,bnd->b", m, v_int**2) * AMU_A2_PER_FS2_TO_KJ_PER_MOL
+    k_com = 0.5 * m.sum() * (v_com**2).sum(-1) * AMU_A2_PER_FS2_TO_KJ_PER_MOL
+    k_target = h_target.to(v).double() - u_ref.to(v).double() - k_com
+    fallback = (k_target <= 0) | (k_int <= 0) | ~torch.isfinite(k_target)
+    scale = torch.where(fallback, torch.ones_like(k_int), torch.sqrt(k_target.clamp_min(0) / k_int.clamp_min(1e-300)))
+    v_out = torch.where(fallback[:, None, None], v, v_com[:, None, :] + v_int * scale[:, None, None])
+    return v_out.to(vel.dtype), fallback
+
+
+def lj_energy_fn():
+    """U_ref(x, box) with the exact LJ argon force field of the ground truth (energy only, no forces)."""
+    from equitraj.energy import lj_potential  # noqa: PLC0415
+
+    def energy(pos, box):
+        if box is None:
+            raise ValueError("the LJ argon energy filter needs a periodic box")
+        return lj_potential(pos, box)
+
+    return energy
+
+
+def learned_energy_fn(ff_model, types):
+    """U_ref(x, box) from a learned energy model (EquiFF, e.g. FF_S0), in kJ/mol.
+
+    The additive offset of a learned energy cancels, because H(0) is measured with the same function.
+    """
+    def energy(pos, box):
+        with torch.no_grad():
+            e = ff_model.atomic_energy(pos.to(next(ff_model.parameters()).dtype), types, box)
+            return (e * ff_model.force_scale).double()
+
+    return energy

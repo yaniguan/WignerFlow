@@ -108,6 +108,32 @@ def estimate_rmin(ds, percentile=0.1, n_frames=200, seed=0, excluded_pairs=None)
     return rmin
 
 
+DEFAULT_MIN_DIST_A = 0.5
+MIN_DIST_CONTACT_FRACTION = 0.75
+
+
+def resolve_min_dist(cli_value, eval_cfg, ds):
+    """Overlap crash threshold (A) and the rule used to pick it (issue #109).
+
+    Order: an explicit value (--min_dist_A), then eval.min_dist_A in the config (the older key
+    eval.min_dist is read too), then for periodic systems 0.75 x the smallest per-type-pair contact
+    distance (0.1th percentile of nearest-neighbor distances in the data frames, see estimate_rmin).
+    Molecules with bonds keep 0.5 A, since the bond check covers them.
+    """
+    if cli_value is not None:
+        return float(cli_value), "cli"
+    if isinstance(eval_cfg, dict):
+        for key in ("min_dist_A", "min_dist"):
+            if eval_cfg.get(key) is not None:
+                return float(eval_cfg[key]), "config"
+    if getattr(ds, "periodic", False):
+        rmin = estimate_rmin(ds, 0.1)
+        vals = rmin[rmin > 0]
+        if vals.numel() > 0:
+            return float(MIN_DIST_CONTACT_FRACTION * vals.min()), "0.75 x data contact distance"
+    return DEFAULT_MIN_DIST_A, "default 0.5 A"
+
+
 class RepulsionPrior(nn.Module):
     """Soft-wall correction of predicted displacements (and optionally velocities). See module docstring.
 
