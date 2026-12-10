@@ -18,7 +18,7 @@
 
   // Interactive sandbox states
   let activeArchId = 'f3';
-  let cpuState = { atoms: 256, steps: 2, therm: 'off', liveSample: null };
+  let cpuState = { atoms: 256, steps: 4, therm: 'off', liveSample: null };
   let activeLabCase = 'argon_cryo_2step';
   let projIdx = 1;
   let hybridMode = 'hybrid';

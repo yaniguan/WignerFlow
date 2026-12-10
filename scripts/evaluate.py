@@ -25,14 +25,17 @@ import torch
 import yaml
 
 from equitraj import analysis, plots
+from equitraj.augment import RandomRotationPredictor
 from equitraj.dataset import TrajWindows
 from equitraj.energy import kinetic, lj_potential
 from equitraj.forcefield import verlet_rollout
 from equitraj.model import EquiTraj
 from equitraj.monitor import REASONS
-from equitraj.prior import estimate_rmin
+from equitraj.prior import DEFAULT_MIN_DIST_A, MIN_DIST_CONTACT_FRACTION, resolve_min_dist  # noqa: F401
 from equitraj.rollout import rollout, temperature
+from equitraj.thermostat import learned_energy_fn, lj_energy_fn
 from equitraj.train import resolve_eval_t_min
+from equitraj.verdict import v0_not_applicable_reason
 
 V0_CRITERIA = {  # argon, model only (no thermostat)
     "no_crash": "all rollouts reach the full number of steps",
@@ -48,28 +51,19 @@ from equitraj.evaluation import first_zero, load_model
 
 
 
-DEFAULT_MIN_DIST_A = 0.5
-MIN_DIST_CONTACT_FRACTION = 0.75
+def resolve_thermostat_target(cli_value, data_cfg, t_test):
+    """CSVR target temperature (K) and where it came from.
 
-
-def resolve_min_dist(cli_value, eval_cfg, ds):
-    """Overlap crash threshold (A) and the rule used to pick it.
-
-    Order: --min_dist_A, then eval.min_dist_A in the config, then for periodic systems
-    0.75 x the smallest per-type-pair contact distance (0.1th percentile of nearest-neighbor
-    distances in the ground-truth frames, see prior.estimate_rmin). Molecules with bonds keep 0.5 A,
-    since the bond check covers them.
+    Order: --thermostat_K, then temperature_K of the data config (the temperature the reference MD was
+    run at), then the measured test-set temperature. The last one is only a fallback: targeting the
+    measured test temperature makes the temperature criterion meet itself (issue #108).
     """
     if cli_value is not None:
         return float(cli_value), "cli"
-    if isinstance(eval_cfg, dict) and eval_cfg.get("min_dist_A") is not None:
-        return float(eval_cfg["min_dist_A"]), "config"
-    if getattr(ds, "periodic", False):
-        rmin = estimate_rmin(ds, 0.1)
-        vals = rmin[rmin > 0]
-        if vals.numel() > 0:
-            return float(MIN_DIST_CONTACT_FRACTION * vals.min()), "0.75 x data contact distance"
-    return DEFAULT_MIN_DIST_A, "default 0.5 A"
+    if isinstance(data_cfg, dict) and data_cfg.get("temperature_K") is not None:
+        return float(data_cfg["temperature_K"]), "data config temperature_K"
+    return float(t_test), "test-set temperature (no data config)"
+
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
@@ -86,6 +80,15 @@ def main(argv=None):
     ap.add_argument("--no_fast", action="store_true",
                     help="disable default FastRollout acceleration on CUDA fp32")
     ap.add_argument("--thermostat_tau_fs", type=float, default=0.0, help=">0: CSVR switch S6 (reported separately)")
+    ap.add_argument("--thermostat_K", type=float, default=None,
+                    help="CSVR target temperature (default: temperature_K of the data config, else the test-set T)")
+    ap.add_argument("--energy_filter", choices=["none", "lj", "ff"], default="none",
+                    help="switch S7 (diagnostic, reported separately): rescale COM-free velocities after every step so "
+                         "that U_ref + K stays at H(0); lj = exact LJ argon energy, ff = learned energy (--energy_filter_run)")
+    ap.add_argument("--energy_filter_run", default=None, help="run directory of the learned energy model (e.g. FF_S0)")
+    ap.add_argument("--energy_filter_ckpt", default="best.pt", help="checkpoint of the learned energy model")
+    ap.add_argument("--rotation_filter", action="store_true",
+                    help="predict every step in a fresh random O(3) frame and rotate back (for the plain baseline)")
     ap.add_argument("--t_min_K", type=float, default=None,
                     help="low-temperature ('frozen') crash floor in K (default: T_gt / 3; <=0 disables)")
     ap.add_argument("--no_t_min", action="store_true", help="disable the low-temperature frozen rollout check")
@@ -104,7 +107,15 @@ def main(argv=None):
     if args.threads is not None:
         torch.set_num_threads(args.threads)
     device = torch.device(args.device)
+    if args.energy_filter != "none" and args.thermostat_tau_fs > 0:
+        ap.error("use either --thermostat_tau_fs or --energy_filter, not both")
+    if args.energy_filter == "ff" and args.energy_filter_run is None:
+        ap.error("--energy_filter ff needs --energy_filter_run")
     tag = "eval" if args.thermostat_tau_fs <= 0 else f"eval_csvr{int(args.thermostat_tau_fs)}"
+    if args.energy_filter != "none":
+        tag = f"eval_efilter_{args.energy_filter}"
+    if args.rotation_filter:
+        tag += "_rotfilter"
     default_out = os.path.join(args.run, tag) if args.run is not None else os.path.join("results", f"{tag}_{Path(args.ckpt).stem}")
     out_dir = args.out or default_out
     os.makedirs(os.path.join(out_dir, "figs"), exist_ok=True)
@@ -149,9 +160,26 @@ def main(argv=None):
     box = None if box0 is None else box0.repeat_interleave(seeds, 0)
     labels = [(t, s, seed) for (t, s) in starts for seed in range(seeds)]
     torch.manual_seed(0)
+    data_cfg_path = os.path.join(cfg["data_dir"], "config.yaml")
+    data_cfg = None
+    if os.path.isfile(data_cfg_path):
+        with open(data_cfg_path, encoding="utf-8") as fh:
+            data_cfg = yaml.safe_load(fh) or {}
     thermostat = None
+    t_target, t_target_source = None, None
     if args.thermostat_tau_fs > 0:
-        thermostat = {"t_target": t_gt, "tau_fs": args.thermostat_tau_fs, "dt_fs": dt}
+        t_target, t_target_source = resolve_thermostat_target(args.thermostat_K, data_cfg, t_gt)
+        print(json.dumps({"thermostat_target_K": t_target, "source": t_target_source}), flush=True)
+        thermostat = {"t_target": t_target, "tau_fs": args.thermostat_tau_fs, "dt_fs": dt}
+    energy_filter = None
+    if is_ff and args.energy_filter != "none":
+        ap.error("--energy_filter applies to trajectory models, not to force-field (Verlet) runs")
+    if args.energy_filter == "lj":
+        energy_filter = lj_energy_fn()
+    elif args.energy_filter == "ff":
+        ff_model, _, _, _ = load_model(args.energy_filter_run, args.energy_filter_ckpt, device, args.split,
+                                       args.data_dir or cfg["data_dir"])
+        energy_filter = learned_energy_fn(ff_model, ds.types.to(device))
     t_max = 3.0 * t_gt
     min_dist, min_dist_rule = resolve_min_dist(args.min_dist_A, cfg.get("eval"), ds)
     print(json.dumps({"min_dist_A": min_dist, "rule": min_dist_rule}), flush=True)
@@ -163,6 +191,11 @@ def main(argv=None):
     else:
         predictor = None
         use_fast = (args.precision != "fp32") or args.fast or (device.type == "cuda" and not args.no_fast)
+        if args.rotation_filter and use_fast:
+            # FastRollout caches per-frame spatial features, which a new random frame every step invalidates
+            if args.precision != "fp32" or args.fast:
+                ap.error("--rotation_filter cannot be combined with --fast or reduced precision")
+            use_fast = False
         if use_fast:
             from equitraj.fast import FastRollout
 
@@ -175,9 +208,11 @@ def main(argv=None):
                 sliding_spatial_cache=True,
             )
             eff_precision = predictor.effective_precision
+        if args.rotation_filter:
+            predictor = RandomRotationPredictor(model, predictor=predictor)
         out = rollout(model, pos, vel, ds.types, box, ds.masses, args.steps, sampling_steps=args.sampling_steps,
                       save_every=1, t_max=t_max, t_min=t_min, thermostat=thermostat, predictor=predictor,
-                      min_dist=min_dist)
+                      min_dist=min_dist, energy_filter=energy_filter)
     x = out["positions"].numpy()   # (steps, B, N, 3)
     v = out["velocities"].numpy()
     crash = out["crash_step"].numpy()
@@ -196,7 +231,17 @@ def main(argv=None):
          "stride_fs": dt, "steps": args.steps, "sampling_steps": int(args.sampling_steps),
          "requested_precision": args.precision, "effective_precision": eff_precision,
          "n_rollouts": n_roll,
-         "seeds_per_start": seeds, "thermostat_tau_fs": args.thermostat_tau_fs, "T_ground_truth_K": t_gt,
+         "seeds_per_start": seeds, "thermostat_tau_fs": args.thermostat_tau_fs,
+         "thermostat_target_K": t_target, "thermostat_target_source": t_target_source, "T_ground_truth_K": t_gt,
+         "rotation_filter": bool(args.rotation_filter),
+         "energy_filter": None if energy_filter is None else {
+             "kind": args.energy_filter,
+             "U_ref": "exact LJ argon (equitraj/energy.py)" if args.energy_filter == "lj"
+             else f"learned energy {args.energy_filter_run}/{args.energy_filter_ckpt}",
+             "fallback_steps_per_rollout": out["energy_filter"]["fallback_steps"],
+             "fallback_frac": float(np.sum(out["energy_filter"]["fallback_steps"]) / max(1, n_roll * out["steps_done"])),
+             "note": "switch S7: COM-free velocities rescaled after every step so that U_ref + K = H(0); "
+                     "a diagnostic that needs U_ref, not a force-field-free rollout"},
          "command": [os.path.basename(sys.executable), *(sys.argv if argv is None else ["scripts/evaluate.py", *argv])]}
 
     # ---- stability ----
@@ -226,7 +271,8 @@ def main(argv=None):
     for j in range(min(n_roll, 4)):
         curves.append((f"rollout {j}", t_axis[::every], temp[::every, j]))
     plots.line_plot(os.path.join(out_dir, "figs", "temperature.png"), curves, "rollout time (ps)", "T (K)",
-                    "Temperature (model only)" if thermostat is None else "Temperature (CSVR on)")
+                    "Temperature (CSVR on)" if thermostat is not None
+                    else ("Temperature (energy filter on)" if energy_filter is not None else "Temperature (model only)"))
     half = args.steps // 2
     if ok.any():
         t_model = float(temp[half:, ok].mean())
@@ -234,13 +280,10 @@ def main(argv=None):
                             "T_end_per_rollout": temp[-1].tolist()}
 
     # ---- energy under the reference force field (argon only) ----
-    data_cfg_path = os.path.join(cfg["data_dir"], "config.yaml")
     data_sys = None
-    if os.path.isfile(data_cfg_path):
-        with open(data_cfg_path, encoding="utf-8") as fh:
-            data_cfg = yaml.safe_load(fh) or {}
-            data_sys = data_cfg.get("system")
-            m["data_config"] = data_cfg
+    if data_cfg is not None:
+        data_sys = data_cfg.get("system")
+        m["data_config"] = data_cfg
     if ds.periodic and data_sys == "argon" and ok.any():
         box0 = ds.boxes[0]
         sub = np.arange(0, n_done, max(1, n_done // 200))
@@ -452,7 +495,12 @@ def main(argv=None):
     verdict = {key: bool(val) for key, val in verdict.items()}
     verdict["all_pass"] = all(verdict.values())
     m["v0_criteria"] = V0_CRITERIA
-    m["v0_verdict"] = verdict
+    # the per-criterion checks are always kept; the pass/fail verdict only applies to the full
+    # model-only protocol (>= 15 rollouts x 10^4 steps, no thermostat), see equitraj/verdict.py
+    m["v0_checks"] = verdict
+    not_applicable = v0_not_applicable_reason(args.steps, n_roll, args.thermostat_tau_fs,
+                                              None if args.energy_filter == "none" else args.energy_filter)
+    m["v0_verdict"] = verdict if not_applicable is None else not_applicable
     with open(os.path.join(out_dir, "metrics.json"), "w") as fh:
         json.dump(m, fh, indent=2)
     print(json.dumps({key: val for key, val in m.items() if key not in ("stability",)}, indent=2))

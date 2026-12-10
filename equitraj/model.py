@@ -659,9 +659,14 @@ class EquiTraj(nn.Module):
 
 
 def make_model(n_types, k, stride_fs, **cfg):
-    """Build the model named by cfg["arch"]: "equi" (default), "plain", or "trajcast"."""
+    """Build the model named by cfg["arch"]: "equi" (default, EquiTraj), "plain" (non-equivariant baseline),
+    "trajcast" (Clebsch-Gordan l <= 2 MPNN), or "genfunc" (symplectic generating-function head, equitraj/genfunc.py)."""
     cfg = dict(cfg)
     arch = cfg.pop("arch", "equi")
+    if arch == "genfunc":
+        from equitraj.genfunc import GenFuncTraj  # noqa: PLC0415
+
+        return GenFuncTraj(n_types=n_types, k=k, stride_fs=stride_fs, **cfg)
     if arch == "plain":
         from equitraj.baselines import PlainTraj  # noqa: PLC0415
 
@@ -671,5 +676,5 @@ def make_model(n_types, k, stride_fs, **cfg):
 
         return TrajCastBaseline(n_types=n_types, k=k, stride_fs=stride_fs, **cfg)
     if arch != "equi":
-        raise ValueError(f"Unknown model arch {arch!r}; expected 'equi', 'plain', or 'trajcast'")
+        raise ValueError(f"Unknown model arch {arch!r}; expected 'equi', 'plain', 'trajcast', or 'genfunc'")
     return EquiTraj(n_types=n_types, k=k, stride_fs=stride_fs, **cfg)

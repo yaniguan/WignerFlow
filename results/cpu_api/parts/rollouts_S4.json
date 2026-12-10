@@ -1,0 +1,116 @@
+{
+  "cpu": "Intel(R) Xeon(R) Processor",
+  "logical_cpus": 8,
+  "threads": 2,
+  "torch": "2.15.0+cpu",
+  "command": [
+    "scripts/bench_api.py",
+    "--sampling-steps",
+    "4",
+    "--threads",
+    "2",
+    "--reps",
+    "1",
+    "--one-step-seeds",
+    "1",
+    "--out",
+    "results/cpu_api/parts/rollouts_S4.json"
+  ],
+  "load_avg_start": [
+    15.33642578125,
+    6.55615234375,
+    7.82568359375
+  ],
+  "checkpoint": "argon_flow_v0.pt",
+  "checkpoint_sha256": "4c8e035ee177bb8ad7d9abe45a95d047b5e5d49996ad8a38bff9ae9619ec3372",
+  "attention_version": "v0",
+  "rollout_steps": 100,
+  "rollout_seeds": 3,
+  "thermostat_K": null,
+  "latency_ms": {
+    "N=256,S=4": {
+      "n": 1,
+      "wall": {
+        "p50": 5574.471614003414,
+        "p95": 5574.471614003414,
+        "max": 5574.471614003414
+      },
+      "cpu": {
+        "p50": 5138.418549,
+        "p95": 5138.418549,
+        "max": 5138.418549
+      }
+    },
+    "N=108,S=4": {
+      "n": 5,
+      "wall": {
+        "p50": 2140.5026339925826,
+        "p95": 2684.100801596651,
+        "max": 2730.869716993766
+      },
+      "cpu": {
+        "p50": 2004.307646000001,
+        "p95": 2490.1238034000016,
+        "max": 2545.587013000002
+      }
+    },
+    "N=256,S=10,EquiTraj.predict (reference path)": {
+      "n": 5,
+      "wall": {
+        "p50": 8781.433060998097,
+        "p95": 12106.020068202633,
+        "max": 12358.553964004386
+      },
+      "cpu": {
+        "p50": 8650.679320000001,
+        "p95": 11439.515424799998,
+        "max": 11560.447529999998
+      }
+    }
+  },
+  "one_step": {
+    "frame_split_vs_EquiTraj_predict_max_abs_diff": null,
+    "S=4_vs_S=10_rel_rms": {
+      "dx": 0.004516337998211384,
+      "v": 0.0036100647412240505
+    }
+  },
+  "rollouts": {
+    "S=4": {
+      "runs": [
+        {
+          "crash_step": -1,
+          "wall_s": 771.5035893917084,
+          "T_second_half_K": 96.24893278627367,
+          "T_ref_K": 94.90594155226378,
+          "rdf_peak_pos_err_A": 0.013647503426341245,
+          "rdf_peak_height_rel_err": 0.02390951018771992
+        },
+        {
+          "crash_step": -1,
+          "wall_s": 457.6748192310333,
+          "T_second_half_K": 97.74602822303332,
+          "T_ref_K": 94.90594155226378,
+          "rdf_peak_pos_err_A": 0.07356881758453815,
+          "rdf_peak_height_rel_err": 0.020029690235756518
+        },
+        {
+          "crash_step": -1,
+          "wall_s": 437.808443069458,
+          "T_second_half_K": 95.89863959415497,
+          "T_ref_K": 94.90594155226378,
+          "rdf_peak_pos_err_A": 0.03032561031686276,
+          "rdf_peak_height_rel_err": 0.0012131052461943905
+        }
+      ],
+      "T_second_half_K": 96.63120020115399,
+      "rdf_peak_pos_err_A": 0.03918064377591405,
+      "rdf_peak_height_rel_err": 0.015050768556556944
+    }
+  },
+  "load_avg_end": [
+    17.73828125,
+    19.85791015625,
+    18.37060546875
+  ]
+}

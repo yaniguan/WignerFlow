@@ -83,8 +83,8 @@
       </a>
       <a class="headline-result" href="#capabilities">
         <span class="small-label purple">FrameSplit CPU API</span>
-        <div class="big-result"><strong>282<span> ms</span></strong><span class="vs">/</span><span class="baseline">944<span> ms</span></span></div>
-        <p>p50 step time on 1 CPU thread (108 / 256 Ar, S = 2) with 0.0 diff vs batch.</p>
+        <div class="big-result"><strong>421<span> ms</span></strong><span class="vs">/</span><span class="baseline">1933<span> ms</span></span></div>
+        <p>p50 step time on 1 CPU thread (108 / 256 Ar, S = 4) with 0.0 diff vs batch.</p>
         <span class="result-arrow" aria-hidden="true">↗</span>
       </a>
       <a class="headline-result" href="#studio">
@@ -175,8 +175,8 @@
                 <span>Flow Steps S</span>
                 <div class="seg-pills" id="cpu-steps-pills">
                   <button type="button" data-cpu-s="1">S = 1</button>
-                  <button type="button" data-cpu-s="2" class="active">S = 2 (Default)</button>
-                  <button type="button" data-cpu-s="4">S = 4</button>
+                  <button type="button" data-cpu-s="2">S = 2</button>
+                  <button type="button" data-cpu-s="4" class="active">S = 4 (Default)</button>
                   <button type="button" data-cpu-s="10">S = 10</button>
                 </div>
               </div>
@@ -202,7 +202,7 @@
 
                 <div class="sub-panel" style="margin-top:14px;">
                   <h4>
-                    <span id="cpu-stage-title">Where Time Goes (256 Ar, S = 2) &amp; FrameSplit</span>
+                    <span id="cpu-stage-title">Where Time Goes (256 Ar, S = 4) &amp; FrameSplit</span>
                     <span style="font-size:11.5px;color:var(--accent);font-weight:600;">max diff vs batch = 0.0</span>
                   </h4>
                   <div class="stage-stack" id="cpu-stage-stack"></div>

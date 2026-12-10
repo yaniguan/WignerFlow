@@ -21,7 +21,7 @@ import yaml
 from equitraj.dataset import TrajWindows
 from equitraj.layers import resolve_attention_version
 from equitraj.model import make_model
-from equitraj.prior import estimate_rmin
+from equitraj.prior import estimate_rmin, resolve_min_dist
 from equitraj.rollout import temperature
 from equitraj.train import load_init_weights, selection_score, validation_rollout
 
@@ -53,6 +53,9 @@ def main():
     ap.add_argument("--steps", type=int, default=2000)
     ap.add_argument("--sampling_steps", type=int, default=10)
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    ap.add_argument("--min_dist_A", type=float, default=None,
+                    help="overlap crash threshold in A (default: eval.min_dist_A, else 0.75 x data contact distance "
+                         "for periodic systems, else 0.5)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--attention-version", dest="attention_version", choices=["v0", "v1"], default=None,
                     help="attention mode for snapshots without an attention_version field")
@@ -68,6 +71,8 @@ def main():
     val_ds = TrajWindows(cfg["data_dir"], "val", cfg["stride_steps"], cfg["k"], m=1)
     t_ref = temperature(torch.stack([val_ds[i][1][0] for i in range(0, len(val_ds), max(1, len(val_ds) // 20))]),
                         val_ds.masses, val_ds.n_constraints).mean().item()
+    min_dist, min_dist_rule = resolve_min_dist(args.min_dist_A, cfg.get("eval"), val_ds)
+    print(json.dumps({"min_dist_A": min_dist, "rule": min_dist_rule}), flush=True)
     rmin = None
     rows = []
     mc = dict(cfg["model"])
@@ -91,13 +96,14 @@ def main():
         model.eval()
         t0 = time.time()
         with torch.no_grad():
-            m = validation_rollout(model, val_ds, args.starts, args.steps, args.sampling_steps, device, t_ref)
+            m = validation_rollout(model, val_ds, args.starts, args.steps, args.sampling_steps, device, t_ref,
+                                   min_dist=min_dist)
         m.update({"snapshot": snap, "attention_version": smc.get("attention_version"), "source_step": src_step, "wall_s": time.time() - t0,
                   "stability_score": list(selection_score(m))})
         print(json.dumps(m), flush=True)
         rows.append(m)
     rows.sort(key=lambda r: tuple(r["stability_score"]))
-    out = {"protocol": vars(args), "t_ref_K": t_ref, "ranking": rows, "chosen": rows[0]["snapshot"]}
+    out = {"protocol": vars(args), "t_ref_K": t_ref, "min_dist_A": min_dist, "min_dist_rule": min_dist_rule, "ranking": rows, "chosen": rows[0]["snapshot"]}
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, "w") as f:
         json.dump(out, f, indent=2, default=float)

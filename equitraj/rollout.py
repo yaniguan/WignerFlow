@@ -11,6 +11,7 @@ import torch
 from equitraj.model import remove_angular_momentum
 from equitraj.neighbors import minimum_image
 from equitraj.pair_masks import exclusion_mask
+from equitraj.energy import kinetic
 from equitraj.thermostat import csvr, energy_rescale
 from equitraj.units import AMU_A2_PER_FS2_TO_KJ_PER_MOL, KB
 
@@ -54,7 +55,7 @@ def rollout(model, pos, vel, types, box, masses, n_steps, sampling_steps=10, sav
             thermostat=None, energy_fn=None, history=20, monitor=None, predictor=None,
             constraint_projector=None, excluded_pairs=None, *, t_min=None, generator=None,
             return_state=False, step_offset=0, check_on_last=True,
-            conserve_energy=False, zero_angular_momentum=False):
+            conserve_energy=False, zero_angular_momentum=False, energy_filter=None):
     """Roll out B systems in parallel.
 
     pos, vel: (B, k, N, 3) context (Å, Å/fs). box: (B, 3, 3) or None. Returns a dict with saved frames (n_saved, B, N, 3),
@@ -74,6 +75,11 @@ def rollout(model, pos, vel, types, box, masses, n_steps, sampling_steps=10, sav
     return_state: when True, include a resumable 'state' dict (float64 context positions, float32
         context velocities, global step count, and RNG state if generator is given).
     step_offset: starting global step index before this call (0 for fresh rollouts).
+    energy_filter: None (model only), a callable U_ref(pos (B, N, 3), box) -> (B,) kJ/mol, or a dict with
+        "energy_fn" and optionally "h0" (B,). Switch S7 (thermostat.energy_rescale): after every step the
+        COM-free velocities are rescaled so that U_ref + K equals H0 (default: U_ref + K of the newest
+        context frame). Steps where U_ref >= H0 leave the velocities unchanged and are counted in
+        out["energy_filter"]["fallback_steps"]. Cannot be combined with the thermostat.
     """
     from equitraj.monitor import StabilityMonitor  # monitor.py imports this module
 
@@ -106,6 +112,16 @@ def rollout(model, pos, vel, types, box, masses, n_steps, sampling_steps=10, sav
     n_constraints = 0 if constraint_projector is None else constraint_projector.n_constraints
     if constraint_projector is not None:
         monitor.n_constraints = n_constraints
+    efilter_fn, h0, fallback = None, None, None
+    if energy_filter is not None:
+        if thermostat is not None:
+            raise ValueError("use either the CSVR thermostat or the energy filter, not both")
+        efilter_fn = energy_filter["energy_fn"] if isinstance(energy_filter, dict) else energy_filter
+        h0 = energy_filter.get("h0") if isinstance(energy_filter, dict) else None
+        if h0 is None:
+            h0 = efilter_fn(x[:, -1], box).double() + kinetic(v[:, -1], masses)
+        h0 = torch.as_tensor(h0, dtype=torch.float64, device=device).reshape(b)
+        fallback = torch.zeros(b, dtype=torch.long, device=device)
     crash = torch.full((b,), -1, dtype=torch.long, device=device)
     saved_x, saved_v = [], []
     t0 = time.time()
@@ -128,6 +144,9 @@ def rollout(model, pos, vel, types, box, masses, n_steps, sampling_steps=10, sav
                 v_new = csvr(v_new, masses, thermostat["t_target"], thermostat["tau_fs"], thermostat["dt_fs"],
                              dof=dof_eff, generator=generator)
         x_new = x[:, -1] + dx.double()
+        if efilter_fn is not None:
+            v_new, fb = energy_rescale(v_new, masses, efilter_fn(x_new, box), h0)
+            fallback += fb.long()
         if constraint_projector is not None:
             x_new, v_new, stats = constraint_projector(x_new, v_new, masses, box)
             projection_diagnostics.append({"step": global_step, **stats})
@@ -135,7 +154,7 @@ def rollout(model, pos, vel, types, box, masses, n_steps, sampling_steps=10, sav
             v_new = remove_angular_momentum(x_new, v_new, masses)
         if conserve_energy:
             u_now = energy_fn(x_new.float(), box)
-            v_new, _ = energy_rescale(v_new, masses, u_now, e_target)
+            v_new, _ = energy_rescale(v_new, masses, u_current=u_now, e_target=e_target)
         x = torch.cat([x[:, 1:], x_new[:, None]], dim=1)
         v = torch.cat([v[:, 1:], v_new[:, None]], dim=1)
         if global_step % save_every == 0:
@@ -159,6 +178,9 @@ def rollout(model, pos, vel, types, box, masses, n_steps, sampling_steps=10, sav
         "wall_s": time.time() - t0,
         "diagnostics": diagnostics,
     }
+    if efilter_fn is not None:
+        out["energy_filter"] = {"H0_kJ_mol": h0.cpu().tolist(), "fallback_steps": fallback.cpu().tolist(),
+                                "steps": int(step)}
     if return_state:
         out["state"] = {
             "context_positions": x.detach().cpu(),
