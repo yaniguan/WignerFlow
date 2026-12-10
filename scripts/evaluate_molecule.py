@@ -29,6 +29,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 from equitraj.evaluation import first_zero, load_model  # noqa: E402
 from equitraj import analysis, mdbench, plots  # noqa: E402
+from equitraj.model import angular_momentum  # noqa: E402
 from equitraj.monitor import REASONS  # noqa: E402
 from equitraj.pair_masks import exclusions_from_bonds  # noqa: E402
 from equitraj.rollout import rollout, temperature  # noqa: E402
@@ -75,6 +76,9 @@ def main(argv=None):
     ap.add_argument("--seeds", type=int, default=5)
     ap.add_argument("--starts", type=int, default=3)
     ap.add_argument("--sampling_steps", type=int, default=10)
+    ap.add_argument("--thermostat_tau_fs", type=float, default=0.0, help=">0: CSVR switch S6 (reported separately)")
+    ap.add_argument("--project_constraints", action="store_true", help="switch S4: RATTLE projection on X-H/constrained bonds")
+    ap.add_argument("--zero_angular_momentum", action="store_true", help="project out rigid-body rotation in vacuum")
     ap.add_argument("--split", default="test", help="test for reporting; val for choosing among checkpoints")
     ap.add_argument("--data_dir", default=None, help="ground-truth data override")
     ap.add_argument("--max_bond_dev", type=float, default=0.5, help="a rollout crashes when a bond is this fraction off")
@@ -87,14 +91,22 @@ def main(argv=None):
     if args.run is None and not os.path.isfile(args.ckpt):
         ap.error("--run is required unless --ckpt points to an existing checkpoint file")
     device = torch.device(args.device)
-    default_out = os.path.join(args.run, "eval_mol") if args.run is not None else os.path.join("results", f"eval_mol_{Path(args.ckpt).stem}")
+    tag = "eval_mol"
+    if args.project_constraints:
+        tag += "_s4"
+    if args.thermostat_tau_fs > 0:
+        tag += f"_csvr{int(args.thermostat_tau_fs)}"
+    default_out = os.path.join(args.run, tag) if args.run is not None else os.path.join("results", f"{tag}_{Path(args.ckpt).stem}")
     out_dir = args.out or default_out
     os.makedirs(os.path.join(out_dir, "figs"), exist_ok=True)
 
     model, cfg, ds, step = load_model(args.run, args.ckpt, device, args.split, args.data_dir)
     assert not ds.periodic, "evaluate_molecule.py is for molecules in vacuum; use evaluate.py for periodic systems"
-    with open(os.path.join(cfg["data_dir"], "config.yaml"), encoding="utf-8") as fh:
-        system = yaml.safe_load(fh)["system"]
+    cfg_yaml = os.path.join(cfg["data_dir"], "config.yaml")
+    system = "molecule"
+    if os.path.isfile(cfg_yaml):
+        with open(cfg_yaml, encoding="utf-8") as fh:
+            system = (yaml.safe_load(fh) or {}).get("system", "molecule")
     k, f, dt = cfg["k"], ds.f, ds.stride_fs
     n_atoms = len(ds.types)
     elements = [str(e) for e in ds.meta["elements"]]
@@ -104,7 +116,7 @@ def main(argv=None):
 
     gt_x = [np.asarray(p[::f]) for p in ds.pos]
     gt_v = [np.asarray(v[::f]) for v in ds.vel]
-    t_gt = float(np.mean([temperature(torch.from_numpy(v[::10].copy()), ds.masses, ds.n_constraints).mean().item() for v in gt_v]))
+    t_gt = float(np.mean([temperature(torch.from_numpy(v[::max(1, min(10, len(v)))].copy()), ds.masses, ds.n_constraints).mean().item() for v in gt_v]))
 
     if args.no_t_min:
         t_min, _ = None, False
@@ -114,8 +126,21 @@ def main(argv=None):
         t_min, _ = resolve_eval_t_min(cfg.get("eval"), t_gt)
 
     bonds = find_bonds(gt_x[0][0], elements)
-    excl = exclusions_from_bonds(bonds, n_atoms, max_hops=2)
-    r0 = np.concatenate([bond_lengths(x[:2000], bonds) for x in gt_x]).mean(0)  # reference length of each bond
+    excl = exclusions_from_bonds(bonds, n_atoms, max_hops=2) if len(bonds) > 0 else None
+    r0 = np.concatenate([bond_lengths(x[:2000], bonds) for x in gt_x]).mean(0) if len(bonds) > 0 else np.zeros(0)
+
+    projector = None
+    if args.project_constraints and len(bonds) > 0:
+        from equitraj.constraints import DistanceProjector
+
+        meta_con = (getattr(ds, "particle_metadata", None) or {}).get("constraints") or []
+        if meta_con:
+            con_rows = [[int(i), int(j), float(d_nm) * 10.0] for i, j, d_nm in meta_con]
+        else:
+            xh = [(int(bonds[idx, 0]), int(bonds[idx, 1]), float(r0[idx]))
+                  for idx in range(len(bonds)) if "H" in (elements[bonds[idx, 0]], elements[bonds[idx, 1]])]
+            con_rows = xh or [[int(bonds[idx, 0]), int(bonds[idx, 1]), float(r0[idx])] for idx in range(len(bonds))]
+        projector = DistanceProjector(con_rows)
 
     starts = []
     for i in range(args.starts):
@@ -127,10 +152,13 @@ def main(argv=None):
     vel = torch.stack([torch.from_numpy(gt_v[t][s:s + k].copy()) for t, s in starts]).repeat_interleave(seeds, 0)
     labels = [(t, s) for (t, s) in starts for _ in range(seeds)]
     torch.manual_seed(0)
+    thermostat = {"t_target": t_gt, "tau_fs": args.thermostat_tau_fs, "dt_fs": dt} if args.thermostat_tau_fs > 0 else None
     out = rollout(model, pos, vel, ds.types, None, ds.masses, args.steps, sampling_steps=args.sampling_steps,
                   save_every=1, t_max=3 * t_gt, t_min=t_min, bonds=torch.from_numpy(bonds),
                   bond_r0=torch.from_numpy(r0).float(), max_bond_dev=args.max_bond_dev,
-                  min_dist=args.min_dist, excluded_pairs=excl)
+                  min_dist=args.min_dist, excluded_pairs=excl,
+                  thermostat=thermostat, constraint_projector=projector,
+                  zero_angular_momentum=args.zero_angular_momentum)
     x, v, crash = out["positions"].numpy(), out["velocities"].numpy(), out["crash_step"].numpy()
     n_roll, n_done = len(labels), x.shape[0]
     ok = crash < 0
@@ -159,6 +187,11 @@ def main(argv=None):
         "sampling_steps": int(args.sampling_steps),
         "n_rollouts": n_roll,
         "seeds_per_start": seeds,
+        "switches": {
+            "S4_project_constraints": bool(args.project_constraints),
+            "S6_thermostat_tau_fs": float(args.thermostat_tau_fs),
+            "zero_angular_momentum": bool(args.zero_angular_momentum),
+        },
         "T_ground_truth_K": t_gt,
         "n_bonds": len(bonds),
     }
@@ -240,12 +273,28 @@ def main(argv=None):
     plots.line_plot(os.path.join(out_dir, "figs", "pair_distance.png"), [("ground truth", r, g_g), ("model", r, g_m)],
                     "r (A)", "p(r)", "Intramolecular pair-distance density")
 
+    # ---- linear and angular momentum drift in vacuum ----
+    p_norms, l_drifts = [], []
+    for j in np.where(ok)[0]:
+        xj = torch.from_numpy(x[:, j])
+        vj = torch.from_numpy(v[:, j])
+        pj = (vj.double() * ds.masses.double()[None, :, None]).sum(dim=1)
+        lj = angular_momentum(xj, vj, ds.masses)
+        l0 = angular_momentum(pos[j, -1:], vel[j, -1:], ds.masses)[0]
+        p_norms.append(float(pj.norm(dim=-1).max().item()))
+        l_drifts.append(float((lj - l0[None]).norm(dim=-1).max().item()))
+    m["momentum"] = {
+        "max_linear_momentum_amu_A_fs": float(max(p_norms)),
+        "max_angular_momentum_drift_amu_A2_fs": float(max(l_drifts)),
+    }
+
     # ---- VACF / VDOS at the model stride (+ mdbench VDOS cosine similarity & MAE) ----
     max_lag = max(2, min(max(2, (n_done - half) // 2), int(max(2, 2000 / dt))))
     c_m = np.mean([analysis.vacf(v[half:, j], max_lag) for j in np.where(ok)[0]], axis=0)
     c_g = np.mean([analysis.vacf(vv[: min(len(vv), 20000)], max_lag) for vv in gt_v], axis=0)
     lag_fs = np.arange(max_lag) * dt
-    zm, zg = first_zero(lag_fs, c_m / c_m[0]), first_zero(lag_fs, c_g / c_g[0])
+    zm = first_zero(lag_fs, c_m / c_m[0]) if abs(c_m[0]) > 1e-30 else None
+    zg = first_zero(lag_fs, c_g / c_g[0]) if abs(c_g[0]) > 1e-30 else None
     km, sm = analysis.vdos(c_m, dt)
     kg, sg = analysis.vdos(c_g, dt)
     masses_np = ds.masses.numpy().astype(np.float64)
@@ -264,7 +313,8 @@ def main(argv=None):
         "nyquist_cm1": float(km[-1]),
     }
     plots.line_plot(os.path.join(out_dir, "figs", "vacf.png"),
-                    [("ground truth (same stride)", lag_fs / 1000, c_g / c_g[0]), ("model", lag_fs / 1000, c_m / c_m[0])],
+                    [("ground truth (same stride)", lag_fs / 1000, c_g / max(abs(c_g[0]), 1e-30)),
+                     ("model", lag_fs / 1000, c_m / max(abs(c_m[0]), 1e-30))],
                     "t (ps)", "C(t) / C(0)", "Velocity autocorrelation", hline=0.0)
     plots.line_plot(os.path.join(out_dir, "figs", "vdos.png"),
                     [("ground truth (same stride)", kg, sg / max(sg.max(), 1e-30)), ("model", km, sm / max(sm.max(), 1e-30))],

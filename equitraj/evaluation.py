@@ -41,7 +41,7 @@ def load_model(run_dir, ckpt, device, split="test", data_dir=None, attention_ver
     if "stride_fs" in ck and not np.isclose(ds.stride_fs, ck["stride_fs"]):
         raise ValueError("Dataset stride does not match released checkpoint")
     model_cfg = dict(cfg["model"])
-    if model_cfg.get("arch", "equi") != "plain":
+    if model_cfg.get("arch", "equi") not in ("plain", "trajcast"):
         if attention_version is not None:
             model_cfg["attention_version"] = resolve_attention_version(ck, source=ckpt_path, override=attention_version)
         elif "attention_version" not in model_cfg:

@@ -67,14 +67,32 @@ def csvr(vel, masses, t_target, tau_fs, dt_fs, dof, generator=None):
 # ---------------------------------------------------------------------------------------------------
 
 
-def energy_rescale(vel, masses, u_ref, h_target):
-    """Rescale COM-free velocities (B, N, 3) so that u_ref + K = h_target per system.
+def energy_rescale(vel, masses, u_ref=None, h_target=None, *, u_current=None, e_target=None, max_scale=None):
+    """Rescale velocities (B, N, 3) to match target total energy.
 
-    u_ref, h_target: (B,) in kJ/mol. The center-of-mass velocity is left unchanged.
-    Returns (v_out, fallback) where fallback (B,) bool marks systems with u_ref >= h_target (or zero
-    internal kinetic energy): no positive kinetic energy can match H, so their velocities are left
-    unchanged and the step is counted as a fallback.
+    - Switch S7 (default positional `(vel, masses, u_ref, h_target)`): rescales COM-free velocities so
+      `u_ref + K = h_target` per system while keeping center-of-mass velocity unchanged, returning
+      `(v_out, fallback)` where `fallback` `(B,)` bool marks systems with `u_ref + K_com >= h_target`.
+    - Switch S5 (`u_current=..., e_target=..., max_scale=...`): scales full velocities by clamped factor
+      `alpha in [1/max_scale, max_scale]` so `u_current + K(alpha * vel) = e_target`, returning
+      `(v_out, scale)`.
     """
+    if u_current is not None or e_target is not None or max_scale is not None:
+        ms = 2.0 if max_scale is None else float(max_scale)
+        if ms < 1.0:
+            raise ValueError(f"max_scale must be >= 1.0, got {ms}")
+        u_in = u_current if u_current is not None else u_ref
+        e_in = e_target if e_target is not None else h_target
+        v = vel.double()
+        m = masses.to(device=v.device, dtype=torch.float64)
+        u = torch.as_tensor(u_in, device=v.device, dtype=torch.float64)
+        e0 = torch.as_tensor(e_in, device=v.device, dtype=torch.float64)
+        k = 0.5 * torch.einsum("n,bnd->b", m, v**2) * AMU_A2_PER_FS2_TO_KJ_PER_MOL
+        k_des = (e0 - u).clamp_min(0.0)
+        raw = torch.where(k > 1e-30, torch.sqrt(k_des / k.clamp_min(1e-30)), torch.ones_like(k))
+        scale = raw.clamp(min=1.0 / ms, max=ms)
+        return (v * scale[:, None, None]).to(vel.dtype), scale.float()
+
     v = vel.double()
     m = masses.to(device=v.device, dtype=torch.float64)
     v_com = torch.einsum("n,bnd->bd", m, v) / m.sum()

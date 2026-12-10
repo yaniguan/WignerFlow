@@ -596,7 +596,6 @@
       <div class="studio-tabs" role="tablist" aria-label="WignerFlow Studio tools">
         <button type="button" class="studio-tab active" data-studio-tab="compliance">10-Gate O(3) Physics Audit</button>
         <button type="button" class="studio-tab" data-studio-tab="rollout">3D Trajectory Rollout</button>
-        <button type="button" class="studio-tab" data-studio-tab="binding">Drug Pocket Triage</button>
         <button type="button" class="studio-tab" data-studio-tab="electrolyte">Electrolyte Speciation</button>
       </div>
 
@@ -661,9 +660,7 @@
           <div class="ctrl-field">
             <label for="roll-preset">Molecular System</label>
             <select id="roll-preset" class="studio-select">
-              <option value="aspirin" selected>Aspirin (21 atoms · OpenFF vacuum)</option>
-              <option value="ala2">Alanine Dipeptide (22 atoms · AMBER)</option>
-              <option value="ethanol">Ethanol CH3CH2OH (9 atoms)</option>
+              <option value="ethanol" selected>Ethanol CH3CH2OH (9 atoms)</option>
               <option value="li_ec_pf6">LiPF6 in EC Periodic Box (ECC q=0.8)</option>
               <option value="custom">Custom .xyz Coordinates</option>
             </select>
@@ -688,7 +685,7 @@
         <div class="studio-grid">
           <div class="viewer-card">
             <div class="card-head">
-              <h4 id="roll-title">Aspirin 3D Trajectory</h4>
+              <h4 id="roll-title">Ethanol 3D Trajectory</h4>
               <div style="display:flex;gap:8px;align-items:center;">
                 <button type="button" class="cinema-btn" id="roll-play-btn">❚❚ Pause</button>
                 <span id="roll-frame-lbl">Frame 1 / 54</span>
@@ -714,48 +711,7 @@
         </div>
       </div>
 
-      <!-- Pane 3: Drug Pocket Triage -->
-      <div class="studio-pane" id="pane-binding">
-        <div class="studio-controls">
-          <div class="ctrl-field">
-            <label for="bind-preset">Docked Pose Candidate</label>
-            <select id="bind-preset" class="studio-select">
-              <option value="aspirin_cox_stable" selected>Aspirin in COX Pocket — Stable Native Pose</option>
-              <option value="aspirin_induced_fit">Aspirin in COX Pocket — Induced-Fit Pose</option>
-              <option value="aspirin_decoy_clash">Aspirin in COX Pocket — Steric-Clash Decoy</option>
-            </select>
-          </div>
-          <div class="ctrl-field compact">
-            <label for="bind-replicas">Replicas</label>
-            <input id="bind-replicas" class="studio-input" type="number" min="2" max="6" value="3">
-          </div>
-          <button type="button" class="button primary" id="btn-run-binding" style="min-height:37px;padding:7px 16px;">Screen Pose</button>
-        </div>
-        <div class="studio-grid">
-          <div class="audit-card">
-            <div class="card-head">
-              <h4>OpenBPMD + τ-RAMD Pose Stability Gauges</h4>
-              <span id="bind-verdict-pill" class="pill pass">GO</span>
-            </div>
-            <div class="kpi-strip" id="bind-kpis"></div>
-            <div class="gauge-list" id="bind-gauges"></div>
-            <pre class="receipt-pre" id="bind-receipt"></pre>
-          </div>
-          <div class="audit-card">
-            <div class="card-head">
-              <h4>40-Complex OpenFF Protein–Ligand Triage</h4>
-              <span>CLI workflow</span>
-            </div>
-            <div style="padding:18px;color:var(--muted);font-size:14px;line-height:1.7;">
-              <p>Short multi-replica pocket agitation filters out PoseBusters steric clashes and weakly anchored decoys before committing GPU hours to free-energy perturbation (RB-FEP).</p>
-              <p style="margin-top:12px;">Run from terminal with your own complex:</p>
-              <pre class="receipt-pre" style="border:1px solid var(--line);border-radius:8px;margin-top:8px;">wignerflow-pocket binding --pdb complex.pdb --xml ligand.xml --replicas 3</pre>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Pane 4: Battery Electrolyte Speciation -->
+      <!-- Pane 3: Battery Electrolyte Speciation -->
       <div class="studio-pane" id="pane-electrolyte">
         <div class="studio-controls">
           <div class="ctrl-field">

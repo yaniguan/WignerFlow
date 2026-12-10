@@ -1036,7 +1036,7 @@
     // 3D Studio setup
     const tgtSel = document.getElementById('comp-target');
     const fltSel = document.getElementById('comp-fault');
-    tgtSel.innerHTML = defaults.compliance_targets.map(t => `<option value="${t.id}" ${t.id === 'aspirin_hetero_o3' ? 'selected' : ''}>${t.title}</option>`).join('');
+    tgtSel.innerHTML = defaults.compliance_targets.map(t => `<option value="${t.id}" ${t.id === 'argon_flow_v1' ? 'selected' : ''}>${t.title}</option>`).join('');
     fltSel.innerHTML = defaults.fault_catalog.map(f => `<option value="${f.id}">${f.title}</option>`).join('');
     document.getElementById('roll-xyz-text').value = defaults.default_xyz;
 
@@ -1087,23 +1087,21 @@
     }
 
     const compSnaps = defaults.compliance_snapshots || {};
-    const rollSnaps = defaults.rollout_snapshots || { aspirin: defaults.rollout_aspirin };
+    const rollSnaps = defaults.rollout_snapshots || {};
 
     function pickStaticCompliance(targetId, faultId, precision) {
-      const isArgon = targetId.startsWith('argon_');
-      const familyFallback = isArgon ? `argon_flow_v1__${faultId}` : `aspirin_hetero_o3__${faultId}`;
+      const familyFallback = `argon_flow_v1__${faultId}`;
       return (
         compSnaps[`${targetId}__${faultId}__${precision}`] ||
         compSnaps[`${targetId}__${faultId}`] ||
         compSnaps[familyFallback] ||
         compSnaps[`${targetId}__none`] ||
-        compSnaps['aspirin_hetero_o3__none__float64']
+        compSnaps['argon_flow_v1__none']
       );
     }
 
-    renderComplianceReport(pickStaticCompliance('aspirin_hetero_o3', 'none', 'float64'));
-    renderRolloutReport(rollSnaps.aspirin || defaults.rollout_aspirin);
-    renderBindingTriage(defaults.binding_snapshots.aspirin_cox_stable);
+    renderComplianceReport(pickStaticCompliance('argon_flow_v1', 'none', 'float64'));
+    renderRolloutReport(rollSnaps.ethanol);
     renderElectrolyteTriage(defaults.electrolyte_snapshots.li_ec_fec_additive);
 
     document.querySelectorAll('[data-studio-tab]').forEach(btn => {
@@ -1179,7 +1177,7 @@
           const note = document.getElementById('roll-custom-note');
           if (note && preset === 'custom') note.style.display = 'none';
         } else {
-          renderRolloutReport(rollSnaps[preset === 'custom' ? 'ethanol' : preset] || rollSnaps.aspirin);
+          renderRolloutReport(rollSnaps[preset === 'custom' ? 'ethanol' : preset] || rollSnaps.ethanol);
         }
       } catch (err) {
         const note = document.getElementById('roll-custom-note');
@@ -1218,7 +1216,7 @@
       }
     }, 90);
 
-    document.getElementById('btn-run-binding').addEventListener('click', async e => {
+    document.getElementById('btn-run-binding')?.addEventListener('click', async e => {
       const btn = e.currentTarget;
       btn.textContent = 'Screening…';
       try {
@@ -1231,7 +1229,7 @@
           });
           renderBindingTriage(out);
         } else {
-          renderBindingTriage(defaults.binding_snapshots[preset] || defaults.binding_snapshots.aspirin_cox_stable);
+          renderBindingTriage((defaults.binding_snapshots || {})[preset]);
         }
       } catch (err) {
         document.getElementById('bind-receipt').textContent = `Error: ${err.message || err}`;

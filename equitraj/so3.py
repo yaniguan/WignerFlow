@@ -28,7 +28,8 @@ def edge_angles(vec):
 
     beta uses atan2(sqrt(x^2 + z^2), y) instead of acos(y): acos loses precision when the edge is
     close to the y axis (error ~ sqrt(float eps), about 3e-4 in float32), which breaks equivariance.
-    The tiny constant keeps the gradient finite when an edge points exactly along y.
+    The tiny constant keeps the gradient finite when an edge points exactly along y; the Wigner-D builders
+    avoid that point altogether (see _frame_blocks), since the gradient through alpha is wrong there.
     """
     x, y, z = vec[..., 0], vec[..., 1], vec[..., 2]
     alpha = torch.atan2(x, z)
@@ -113,6 +114,32 @@ def _work_dtype(dtype):
     return torch.float64 if dtype == torch.float64 else torch.float32
 
 
+# Edges with x^2 + z^2 < _POLE_TOL * y^2 lie within ~0.6 deg of the y axis, where alpha is undefined and the
+# gradient through (alpha, beta) is wrong (exactly zero on the axis, ~eps / sin(beta) noise next to it).
+_POLE_TOL = 1e-4
+
+
+def _frame_blocks(v, lmax):
+    """Per-degree Wigner-D blocks (D_1, ..., D_lmax) of a rotation R with R e_y = v / |v|, each (E, 2l+1, 2l+1).
+
+    Generic edges use R(alpha, beta, 0) = Ry(alpha) Rx(beta). Near the y axis the frame is instead built for
+    u = M v = (y, -x, z), where M is the fixed rotation y_to_x (so u is far from the pole), and R = M^T R(u),
+    i.e. D = D(M)^T D(u). The two frames differ only by a rotation about the edge, which the SO(2) convolution
+    is equivariant to, so outputs are unchanged while the gradient stays smooth through the pole.
+    """
+    x, y, z = v[..., 0], v[..., 1], v[..., 2]
+    near_pole = x * x + z * z < _POLE_TOL * (y * y)
+    u = torch.where(near_pole[:, None], torch.stack((y, -x, z), dim=-1), v)
+    alpha, beta = edge_angles(u)
+    blocks = []
+    for l in range(1, lmax + 1):
+        j = y_to_x(l, v.dtype, v.device)
+        rx = j @ rotation_about_y(l, beta) @ j.T
+        dl = rotation_about_y(l, alpha) @ rx
+        blocks.append(torch.where(near_pole[:, None, None], j.T @ dl, dl).contiguous())
+    return tuple(blocks)
+
+
 def edge_wigner_blocks(vec, lmax):
     """Compute per-degree Wigner-D blocks (D_1, ..., D_lmax) and m=0 spherical harmonics sh_m0 (E, S).
 
@@ -122,20 +149,14 @@ def edge_wigner_blocks(vec, lmax):
     wdtype = _work_dtype(vec.dtype)
     with torch.autocast(device_type=vec.device.type, enabled=False):
         v = vec.to(wdtype)
-        alpha, beta = edge_angles(v)
         e = v.shape[0]
         s = n_components(lmax)
         sh_m0 = torch.empty((e, s), dtype=wdtype, device=v.device)
         sh_m0[:, 0] = 1.0
-        blocks = []
-        for l in range(1, lmax + 1):
-            a, b = l * l, (l + 1) * (l + 1)
-            j = y_to_x(l, wdtype, v.device)
-            rx = j @ rotation_about_y(l, beta) @ j.T
-            dl = (rotation_about_y(l, alpha) @ rx).contiguous()
-            blocks.append(dl)
-            sh_m0[:, a:b] = dl[:, :, l]
-    return tuple(blocks), sh_m0
+        blocks = _frame_blocks(v, lmax)
+        for l, dl in enumerate(blocks, start=1):
+            sh_m0[:, l * l:(l + 1) * (l + 1)] = dl[:, :, l]
+    return blocks, sh_m0
 
 
 def blocks_from_dense_wigner(d, lmax):
@@ -163,15 +184,11 @@ def edge_wigner(vec, lmax):
     wdtype = _work_dtype(vec.dtype)
     with torch.autocast(device_type=vec.device.type, enabled=False):
         v = vec.to(wdtype)
-        alpha, beta = edge_angles(v)
         s = n_components(lmax)
         d = torch.zeros(v.shape[0], s, s, dtype=wdtype, device=v.device)
         d[:, 0, 0] = 1.0  # l = 0 is invariant
-        for l in range(1, lmax + 1):
-            a, b = l * l, (l + 1) * (l + 1)
-            j = y_to_x(l, wdtype, v.device)
-            rx = j @ rotation_about_y(l, beta) @ j.T
-            d[:, a:b, a:b] = rotation_about_y(l, alpha) @ rx
+        for l, dl in enumerate(_frame_blocks(v, lmax), start=1):
+            d[:, l * l:(l + 1) * (l + 1), l * l:(l + 1) * (l + 1)] = dl
     return d.to(vec.dtype) if vec.dtype == torch.float64 else d
 
 

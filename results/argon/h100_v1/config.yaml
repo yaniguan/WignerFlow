@@ -1,0 +1,76 @@
+data_dir: data/argon
+eval:
+  every: 2000
+  rollout_starts: 8
+  rollout_starts_select: 8
+  rollout_steps: 1000
+  rollout_steps_select: 2000
+  sampling_steps: 10
+  val_batches: 20
+k: 3
+model:
+  arch: equi
+  channels: 64
+  cutoff: 6.0
+  head: flow
+  heads: 8
+  lmax: 2
+  n_denoiser: 2
+  n_fusion: 2
+  n_rbf: 32
+  n_spatial: 2
+  neighbor_method: auto
+  parity: true
+  repulsion_prior:
+    damp_velocity: 0.0
+    enabled: true
+    n_iter: 2
+    percentile: 0.1
+    rmin_scale: 0.95
+    strength: 0.5
+    width: 0.1
+  target: residual
+  use_velocity: true
+name: argon_h100_v1
+out_dir: results/argon/h100_v1
+seed: 1
+stride_steps: 10
+train:
+  amp: bf16
+  backprop: truncated
+  batch_size: 16
+  ckpt_minutes: 15
+  ema_decay: 0.999
+  grad_clip: 0.5
+  loss_spike_factor: 5.0
+  lr: 0.0003
+  matmul_precision: high
+  noise_schedule:
+  - - 0
+    - 0.02
+  - - 40000
+    - 0.005
+  overlap_penalty:
+    rmin_scale: 1.0
+    weight: 0.1
+  rewarmup_steps: 1000
+  start_every: 1
+  steps: 40000
+  unroll:
+  - - 0
+    - 1
+  - - 10000
+    - 2
+  - - 18000
+    - 3
+  - - 26000
+    - 4
+  unroll_loss_weights:
+  - 1.0
+  - 1.0
+  - 1.0
+  - 1.0
+  unroll_sampling_steps: 2
+  verlet_skin: 1.0
+  warmup: 1000
+  workers: 4

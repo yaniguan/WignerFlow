@@ -1,0 +1,124 @@
+{
+  "run": "results/argon/h100_v1",
+  "checkpoint": "best_stable.pt",
+  "split": "test",
+  "train_step": 2000,
+  "head": "flow",
+  "target": "residual",
+  "stride_fs": 50.0,
+  "steps": 10000,
+  "n_rollouts": 15,
+  "seeds_per_start": 5,
+  "thermostat_tau_fs": 0.0,
+  "T_ground_truth_K": 94.90594155226377,
+  "stability": {
+    "crashed": 0,
+    "steps_before_crash": [
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000
+    ],
+    "median_steps_before_crash": 10000.0
+  },
+  "temperature": {
+    "T_model_second_half_K": 95.88416901229007,
+    "rel_err": 0.01030733633771078,
+    "T_end_per_rollout": [
+      101.1633404482042,
+      93.8983361507536,
+      94.70102192851118,
+      92.3932232524859,
+      97.3166583079024,
+      92.51273805983821,
+      90.83870628392565,
+      92.363953555489,
+      95.02319345632102,
+      95.67232903858242,
+      88.841231898015,
+      93.25959006194795,
+      95.8891757989122,
+      95.02949944988252,
+      99.90978533332215
+    ]
+  },
+  "energy": {
+    "U_gt_per_atom": -5.362873017681727,
+    "K_gt_per_atom": 1.179636910062257,
+    "H_gt_per_atom": -4.18323610761947,
+    "U_model_minus_gt_per_atom": 0.014816863630715993,
+    "K_model_minus_gt_per_atom": 0.012073939354287466,
+    "H_model_minus_gt_per_atom": 0.026890802985001905,
+    "H_drift_kJ_mol_ns_dof_mean": -0.010525053949276605,
+    "H_drift_kJ_mol_ns_dof_abs_max": 0.07470721494479883,
+    "H_max_excursion_per_atom": 0.21212828619051205,
+    "note": "H = U_ref(x) + K(v) evaluated on rollout frames with the ground-truth LJ force field"
+  },
+  "short_range_rmsd_A": {
+    "step_1": 0.003025190206244588,
+    "step_10": 0.06735601276159286,
+    "step_20": 0.18671604990959167
+  },
+  "rdf": {
+    "l1": 0.04819758219007708,
+    "peak_pos_model_A": 3.700119238550604,
+    "peak_pos_gt_A": 3.681873645586763,
+    "peak_pos_err_A": 0.018245592963840984,
+    "peak_height_model": 2.850620259654808,
+    "peak_height_gt": 2.888647583758511,
+    "peak_height_rel_err": 0.013164404102983189
+  },
+  "vacf": {
+    "first_zero_model_fs": 302.6017877991534,
+    "first_zero_gt_fs": 307.44261867962945,
+    "first_zero_rel_err": 0.015745477648043488,
+    "vdos_peak_model_cm1": 25.017307139861405,
+    "vdos_peak_gt_cm1": 25.017307139861405,
+    "nyquist_cm1": 333.5640951981521,
+    "note": "both sampled every 50.0 fs, so frequencies above 334 cm^-1 are not resolved"
+  },
+  "diffusion": {
+    "D_model_cm2_s": 2.2393714171344696e-05,
+    "D_gt_cm2_s": 2.2192047336389074e-05,
+    "rel_err": 0.009087347007634642,
+    "fit_range_fs": [
+      5000.0,
+      20000.0
+    ]
+  },
+  "speed": {
+    "wall_s": 2108.2182109355927,
+    "s_per_step_batch": 0.21082182109355926,
+    "ns_per_day_per_rollout": 20.491237470540845,
+    "ns_per_day_all_rollouts": 307.3685620581127,
+    "device": "NVIDIA RTX PRO 6000 Blackwell Server Edition"
+  },
+  "v0_criteria": {
+    "no_crash": "all rollouts reach the full number of steps",
+    "temperature_rel_err": 0.05,
+    "rdf_peak_pos_err_A": 0.05,
+    "rdf_peak_height_rel_err": 0.1,
+    "vacf_first_zero_rel_err": 0.1,
+    "diffusion_rel_err": 0.2
+  },
+  "v0_verdict": {
+    "no_crash": true,
+    "temperature": true,
+    "rdf_peak_position": true,
+    "rdf_peak_height": true,
+    "vacf_first_zero": true,
+    "diffusion": true,
+    "all_pass": true
+  }
+}

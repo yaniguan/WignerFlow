@@ -380,12 +380,25 @@ def infer_vacuum_bonds_and_r0(ds, scale=1.25, max_frames=2000):
     return bonds, r0
 
 
+def _amp_context(amp_mode, device_type):
+    if amp_mode in (None, "fp32", "float32", False):
+        return nullcontext()
+    if amp_mode in ("bf16", "bfloat16"):
+        if device_type == "cuda" and not torch.cuda.is_bf16_supported():
+            return nullcontext()
+        if device_type in ("cuda", "cpu"):
+            return torch.amp.autocast(device_type=device_type, dtype=torch.bfloat16)
+        return nullcontext()
+    raise ValueError(f"train.amp must be 'fp32' or 'bf16', got {amp_mode!r}")
+
+
 def build_loss_options(tc, ds, model, device):
     """Build optional keyword arguments for training_loss from the train config."""
     opts = {
         "unroll_weights": tc.get("unroll_loss_weights"),
         "noise_v_ratio": float(tc.get("noise_v_ratio", 1.0)),
         "verlet_skin": tc.get("verlet_skin"),
+        "amp": tc.get("amp", "fp32"),
     }
     bonds = getattr(ds, "bonds", None)
     excl = (
@@ -428,7 +441,7 @@ def micro_batch_size_for(tc, m):
 
 
 def accumulate_gradients(model, pos, vel, box, types, masses, m, noise_sigma, backprop, unroll_sampling_steps,
-                         micro_batch_size, timer=None, **loss_opts):
+                         micro_batch_size, timer=None, amp="fp32", **loss_opts):
     """Run training_loss on micro-batches of the batch and call backward on each one.
 
     Every term of training_loss is a mean over the windows of the batch, so each micro-batch loss is
@@ -441,7 +454,7 @@ def accumulate_gradients(model, pos, vel, box, types, masses, m, noise_sigma, ba
     for start in range(0, batch, micro_batch_size):
         end = min(start + micro_batch_size, batch)
         part_box = None if box is None else box[start:end]
-        with (timer.phase("forward") if timer is not None else nullcontext()):
+        with (timer.phase("forward") if timer is not None else nullcontext()), _amp_context(amp, pos.device.type):
             loss = training_loss(model, pos[start:end], vel[start:end], part_box, types, masses, m, noise_sigma,
                                  backprop, unroll_sampling_steps, **loss_opts)
         share = (end - start) / batch

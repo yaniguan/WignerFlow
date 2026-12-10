@@ -7,9 +7,7 @@ Rollouts replace the integrator completely (no OpenMM). "Model only" means no th
 
 | System | Trajectories | T (K) | Energy drift (kJ/mol/ns/dof) | First RDF peak | D (cm²/s) | OpenMM speed (ns/day) |
 |---|---|---|---|---|---|---|
-| ala2 | 10 | 304.0 | 0.000112 (max 0.000361) | C-C: 1.55 Å, 1.78 | – | 198 (CPU) |
 | argon | 10 | 94.9 | -6.58e-05 (max 0.000137) | Ar-Ar: 3.69 Å, 2.86 | 2.22e-05 | 515 (CPU) |
-| aspirin | 10 | 308.6 | -7.43e-05 (max 0.00154) | C-C: 1.42 Å, 2.15 | – | 237 (CPU) |
 
 ## Model rollouts
 
@@ -37,14 +35,8 @@ Errors are relative unless marked Å; the temperature column shows the signed er
 | argon/distill_1step, step 10000 | flow | residual | 1 | 50 | 15 × 10000 | data/argon (OpenMM) | 15/15 | 0.5 Å (fixed); min d not stored | 82.6 / 94.9 (-13.0%) | -0.0595 (gt -6.58e-05) | -0.108 | -0.155 | 0.0327 | 0.0215 | 0.00348 | 0.201 | **fail** |
 | argon/distill_2step, step 10000 | flow | residual | 1 | 50 | 15 × 10000 | data/argon (OpenMM) | 15/15 | 0.5 Å (fixed); min d not stored | 77.1 / 94.9 (-18.7%) | -0.0844 (gt -6.58e-05) | -0.158 | -0.222 | 0.0371 | 0.038 | 0.0109 | 0.28 | **fail** |
 | argon/distill_4step_teacher, step 10000 | flow | residual | 1 | 50 | 15 × 10000 | data/argon (OpenMM) | 15/15 | 0.5 Å (fixed); min d not stored | 118.9 / 94.9 (+25.3%) | +0.207 (gt -6.58e-05) | +0.19 | +0.298 | 0.0104 | 0.0606 | 0.0306 | 0.282 | **fail** |
-
-## Small-molecule model rollouts (vacuum)
-
-Evaluated by `scripts/evaluate_molecule.py` with covalent bond-rupture checks (`max_bond_dev = 0.5`, steric clash `min_dist = 0.5 Å` plus `equitraj.mdbench` `0.5 Å / 0.7 Å` stability), intramolecular `h(r)` integrated L1 error, Nyquist-bounded VDOS cosine similarity and L1 error, and alanine dipeptide Ramachandran `(φ, ψ)` Jensen-Shannon divergence.
-
-| Run | Head | Attention | Seed | Stride (fs) | Rollouts × steps | Not crashed | T model / truth (K) | Bond MAE (Å) | h(r) MAE | VDOS cosine | VDOS L1 | Ramachandran JS | Criteria |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| ala2/B_S3a_v1_bonds, step 14000 | flow | v1 | 1 | 20 | 15 × 10000 | 13/15 | 289.3 / 299.7 (-3.5%) | 0.00144 | 0.0605 | 0.832 | 0.272 | 0.0631 (gt 0.0281) | **fail** |
+| argon/h100_v1, step 2000 | flow | residual | 1 | 50 | 15 × 10000 | data/argon (OpenMM) | 15/15 | 0.5 Å (fixed); min d not stored | 95.9 / 94.9 (+1.0%) | -0.0105 (gt -6.58e-05) | +0.0148 | +0.0121 | 0.0182 | 0.0132 | 0.0157 | 0.00909 | pass |
+| argon/trajcast_h100, step 36000 | regression | residual | 1 | 50 | 3 × 10000 | data/argon (OpenMM) | 3/3 | 0.5 Å (fixed); min d not stored | 78.8 / 94.9 (-16.9%) | -0.0312 (gt -6.58e-05) | -0.152 | -0.201 | 0.0494 | 0.0294 | 0.0277 | 0.351 | n/a (short run) |
 
 ## Reading the `kinematics` and `energy` diagnostics (`metrics.json`)
 
