@@ -52,7 +52,7 @@ No OpenMM and no data files needed. The demo rolls out 256 argon atoms from the 
 
 ## Results
 
-Argon, 256 atoms, flow head, 15 rollouts × 10⁴ steps (0.5 ns each) per seed, model only, no thermostat (with full 15 × 10⁴ GPU and 3 × 10³ CPU audits for reference-force-field energy drift, plus first vacuum alanine dipeptide `v1` rollouts).
+Argon, 256 atoms, flow head, 15 rollouts × 10⁴ steps (0.5 ns each) per seed, model only, no thermostat (with full 15 × 10⁴ GPU and 3 × 10³ CPU audits for reference-force-field energy drift).
 
 | Result | Value | Source |
 |---|---|---|
