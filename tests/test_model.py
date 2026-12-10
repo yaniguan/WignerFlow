@@ -64,6 +64,78 @@ def test_mirror_sign_pattern():
     assert torch.allclose(torch.diag(mx), expected, atol=1e-10)
 
 
+def test_edge_frame_at_pole_has_correct_gradient():
+    """Edges on (or within roundoff of) the y axis: alpha is undefined there, and differentiating through it
+    gave a zero or ~1e22 gradient. The frame must still align the edge, give the same SO(2) convolution as the
+    (alpha, beta, 0) frame, and differentiate like the smooth spherical harmonics."""
+    vec = torch.tensor([[0.0, 1.3, 0.0], [0.0, -1.0, 0.0], [1e-20, 2.0, 0.0], [1e-3, 1.0, -2e-3]], requires_grad=True)
+    blocks, sh_m0 = so3.edge_wigner_blocks(vec, 2)
+    d = so3.edge_wigner(vec, 2)
+    for l, dl in enumerate(blocks, start=1):
+        assert torch.equal(d[:, l * l:(l + 1) ** 2, l * l:(l + 1) ** 2], dl)
+    sh = o3.spherical_harmonics(list(range(3)), vec.detach(), normalize=True)[..., None]
+    aligned = so3.to_edge_frame(d.detach(), sh)[..., 0]
+    other = [i for i in range(9) if i not in [so3.index(l, 0) for l in range(3)]]
+    assert aligned[:, other].abs().max() < 1e-12
+    eye = torch.einsum("eij,eik->ejk", d, d)
+    assert torch.allclose(eye, torch.eye(9).expand_as(eye), atol=1e-12)
+
+    # same convolution output as the default frame R(alpha, beta, 0); the two differ by a rotation about y
+    torch.manual_seed(0)
+    lin = SO2Linear(2, 3, 3)
+    x = torch.randn(4, 9, 3)
+    alpha, beta = so3.edge_angles(vec.detach())
+    ref_blocks = [o3.wigner_D(l, alpha, beta, torch.zeros_like(alpha)) for l in range(1, 3)]
+    out = so3.from_edge_frame_blocks(blocks, lin(so3.to_edge_frame_blocks(blocks, x)))
+    ref = so3.from_edge_frame_blocks(ref_blocks, lin(so3.to_edge_frame_blocks(ref_blocks, x)))
+    assert torch.allclose(out, ref, atol=1e-12)
+
+    w = torch.arange(1.0, 10.0)
+    (grad,) = torch.autograd.grad((sh_m0 * w).sum() + out.pow(2).sum(), vec)
+    assert torch.isfinite(grad).all()
+    (grad_sh,) = torch.autograd.grad((so3.edge_wigner_blocks(vec, 2)[1] * w).sum(), vec)
+    v_ref = vec.detach().clone().requires_grad_(True)
+    scale = torch.tensor([1.0] + [3 ** -0.5] * 3 + [5 ** -0.5] * 5)  # sh_m0 = Y_l / sqrt(2l+1)
+    y_ref = o3.spherical_harmonics(list(range(3)), v_ref, normalize=True, normalization="component")
+    (grad_ref,) = torch.autograd.grad((y_ref * scale * w).sum(), v_ref)
+    assert torch.allclose(grad_sh, grad_ref, atol=1e-10)
+
+
+def test_forcefield_forces_on_axis_aligned_lattice():
+    """fcc argon at a = 5.78 Å puts its second shell (r = a < cutoff) exactly on the x, y and z axes."""
+    from equitraj.forcefield import EquiFF
+    from equitraj.systems import fcc_lattice
+
+    torch.manual_seed(0)
+    model = EquiFF(n_types=1, lmax=2, channels=8, heads=2, n_rbf=8, cutoff=6.0, n_spatial=1).double().eval()
+    length = 3 * 5.78
+    box = torch.eye(3)[None] * length
+    pos = torch.as_tensor(fcc_lattice(3, 5.78))
+    pos[0] += torch.tensor([0.31, -0.17, 0.23])  # nonzero forces; edges between the other atoms stay on the axes
+    types = torch.zeros(pos.shape[0], dtype=torch.long)
+
+    f = model.forces(pos[None], types, box)[0]
+    assert torch.isfinite(f).all()
+    assert f.abs().max() > 1e-6
+    assert torch.allclose(f.sum(0), torch.zeros(3), atol=1e-10)
+
+    # atom 1 has exactly axis-aligned neighbours; compare its force with a central difference of the energy
+    h = 1e-4
+    fd = torch.zeros(3)
+    for k in range(3):
+        pp, pm = pos.clone(), pos.clone()
+        pp[1, k] += h
+        pm[1, k] -= h
+        e_p = model.atomic_energy(pp[None], types, box) * model.force_scale
+        e_m = model.atomic_energy(pm[None], types, box) * model.force_scale
+        fd[k] = -(e_p - e_m).item() / (2 * h)
+    assert torch.allclose(f[1], fd, atol=1e-9)
+
+    rot = torch.tensor([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])  # 90 deg about z: y edges -> x edges
+    f_r = model.forces((torch.remainder(pos @ rot.T, length))[None], types, box)[0]
+    assert torch.allclose(f_r, f @ rot.T, atol=1e-10)
+
+
 @pytest.mark.parametrize("parity", [True, False])
 def test_so2_linear_commutes_with_rotation_about_y(parity):
     lin = SO2Linear(2, 4, 5, parity=parity)
