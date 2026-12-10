@@ -58,20 +58,41 @@ def main(argv=None):
     prev_dtype = torch.get_default_dtype()
     torch.set_default_dtype(torch.float32)
     try:
+        data = torch.load(a.data, map_location="cpu", weights_only=False)
+        batches = data if isinstance(data, list) else [data]
         ck = torch.load(a.teacher, map_location="cpu", weights_only=False)
         raw_model_cfg = dict(ck["model_cfg"] if "model_cfg" in ck else ck["cfg"]["model"])
-        if "attention_version" not in raw_model_cfg and raw_model_cfg.get("arch", "equi") != "plain":
+        if "attention_version" not in raw_model_cfg and raw_model_cfg.get("arch", "equi") not in ("plain", "trajcast"):
             raw_model_cfg["attention_version"] = resolve_attention_version(ck, source=a.teacher)
+        if raw_model_cfg.get("n_ff_types") == "auto":
+            w_ff = ck["model"].get("ff_type_embed.weight")
+            raw_model_cfg["n_ff_types"] = int(w_ff.shape[0]) if w_ff is not None else 0
         k_ctx = int(ck["k"] if "k" in ck else ck["cfg"]["k"])
-        stride_fs = float(ck.get("stride_fs", 1.0))
+        if "stride_fs" in ck:
+            stride_fs = float(ck["stride_fs"])
+        elif batches and "stride_fs" in batches[0]:
+            stride_fs = float(batches[0]["stride_fs"])
+        elif "cfg" in ck and "data_dir" in ck["cfg"]:
+            from equitraj.dataset import TrajWindows
+
+            ds_tmp = TrajWindows(ck["cfg"]["data_dir"], "train", ck["cfg"]["stride_steps"], k_ctx, m=1)
+            stride_fs = float(ds_tmp.stride_fs)
+        else:
+            stride_fs = 1.0
         build_kw = dict(raw_model_cfg, n_types=len(ck["elements"]), k=k_ctx, stride_fs=stride_fs)
         teacher = make_model(**build_kw).float().to(a.device)
+        if batches and hasattr(teacher, "set_chemistry"):
+            b0 = batches[0]
+            if b0.get("charges") is not None or b0.get("bonds") is not None or b0.get("ff_types") is not None:
+                teacher.set_chemistry(
+                    charges=b0.get("charges"),
+                    ff_types=b0.get("ff_types"),
+                    bonds=b0.get("bonds"),
+                    n_atoms=len(b0["types"]),
+                )
         teacher.load_state_dict(ck["model"])
         teacher.eval().requires_grad_(False)
         student, stu_build_kw = _build_student(teacher, build_kw, a.student_channels, a.student_blocks)
-
-        data = torch.load(a.data, map_location="cpu", weights_only=False)
-        batches = data if isinstance(data, list) else [data]
         opt = torch.optim.AdamW(student.parameters(), lr=a.lr)
         stu_steps = a.student_steps if a.student_steps is not None else (a.teacher_steps // 2)
 
@@ -90,6 +111,7 @@ def main(argv=None):
                 teacher_steps=a.teacher_steps, student_steps=stu_steps,
                 supervised_weight=a.supervised_weight,
                 charges=charges, ff_types=ff_types, bonds=b.get("bonds"),
+                stride_fs=stride_fs,
             )
             if not torch.isfinite(loss):
                 raise RuntimeError("nonfinite distillation loss")
@@ -107,6 +129,7 @@ def main(argv=None):
         out_ck.update(
             model={k: v.detach().cpu() for k, v in student.state_dict().items()},
             sampling_steps=stu_steps,
+            stride_fs=stride_fs,
         )
         Path(a.out).parent.mkdir(parents=True, exist_ok=True)
         torch.save(out_ck, a.out)

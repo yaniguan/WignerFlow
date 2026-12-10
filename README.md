@@ -61,6 +61,7 @@ Argon, 256 atoms, flow head, 15 rollouts × 10⁴ steps (0.5 ns each) per seed, 
 | Released checkpoint: temperature vs truth (15 × 10⁴ GPU / 3 × 10³ CPU) | −5.8% / −2.9% | [`RESULTS.md`](RESULTS.md) |
 | Released checkpoint: total-energy drift `H = U_ref + K` (15 × 10⁴ GPU / 3 × 10³ CPU) | **−0.0298 / −0.442 kJ/mol/ns/dof** (`15 × 10⁴` GPU: `ΔU = −0.050`, `ΔK = −0.069` kJ/mol/atom over `0.5 ns`; NVE truth `−6.58e−5`) | [`RESULTS.md`](RESULTS.md), [`results/argon/B_S3a_seed1/eval_step10000_gpu_energy/metrics.json`](results/argon/B_S3a_seed1/eval_step10000_gpu_energy/metrics.json), [`results/argon/B_S3a_seed1/eval_step10000_cpu_3x1000/metrics.json`](results/argon/B_S3a_seed1/eval_step10000_cpu_3x1000/metrics.json) |
 | Full-data `v1` stable fine-tune (`B_S3a_stable_ft`, `best_stable.pt`, 15 × 10⁴ GPU) | **15 / 15 stable** (`T` `+16.4%`, RDF pos `0.005 Å`, RDF height `4.5%`, VACF zero `1.9%`, `D` `+22.3%`, `H` drift `+0.0909 kJ/mol/ns/dof`) | [`results/argon/B_S3a_stable_ft/eval/metrics.json`](results/argon/B_S3a_stable_ft/eval/metrics.json) |
+| Argon `h100_v1` vs Markovian `TrajCastBaseline` (15 × 10⁴ GPU, 50 fs stride) | **`EquiTraj v1`: 15 / 15 pass all v0 gates** (`T` `+1.0%`, `D` err `0.91%`, `H` drift `−0.0105`) vs **`TrajCast`: fail** (`T` `−16.9%`, `D` err `35.1%`) | [`results/argon/h100_v1/eval/metrics.json`](results/argon/h100_v1/eval/metrics.json), [`results/argon/trajcast_h100/eval/metrics.json`](results/argon/trajcast_h100/eval/metrics.json) |
 | Rollout speed, one A100 / L40S / RTX PRO 6000 Blackwell | **25.8 ns/day** (A100, 10-step) · **424.3 ns/day** (L40S batched `B=8`, 2-step) · **911.7 ns/day** (Blackwell `B=1` compiled bf16, 1-step) | [`results/bench/batched_surrogate_nvtx_gpu.json`](results/bench/batched_surrogate_nvtx_gpu.json), [`results/speed_gpu/sweep_argon_gpu.jsonl`](results/speed_gpu/sweep_argon_gpu.jsonl) |
 
 v0 criteria: no crash (`T_ref / 3 <= T <= 3 T_ref`, no NaN, no overlap; the committed stability rows used the old fixed 0.5 Å overlap threshold, and new evaluations default to 0.75 × the data contact distance, see #109); temperature within 5%; RDF peak position within 0.05 Å and height within 10%; VACF first zero within 10%; diffusion within 20%. Full tables (including reference-force-field energy drift and position-velocity kinematic consistency): [`RESULTS.md`](RESULTS.md).
@@ -94,19 +95,18 @@ checkpoints/  small .pt weights (~8 MB) and SHA-256 checksums
 
 ## Limitations / status
 
-- **Released checkpoints are argon only.** `checkpoints/argon_flow_v0.pt` covers LJ argon. Published results in this repository are argon only. Li⁺/EC, the stride sweep and full baselines are still open.
-- **Checkpoint choice matters.** Temperature can swing by tens of percent between checkpoints 2000 steps apart; one seed crashes at ~4000 steps.
-- **Not faster than classical MD yet.** OpenMM runs argon faster on a CPU. The payoff would come from replacing ab initio MD.
-- Under periodic boundaries the box breaks global rotation symmetry; equivariance is local only. The model has no Hamiltonian and therefore exhibits measurable total-energy drift under the reference force field (`−0.0298 kJ/mol/ns/dof` across `15 × 10⁴` GPU steps / `0.5 ns` as the trajectory settles near `89.4 K`, vs `−0.442 kJ/mol/ns/dof` over initial `50 ps` `3 × 1000`-step CPU rollouts and `−6.58e−5` for OpenMM NVE).
-- The full-data `v1` stable fine-tune ([`results/argon/B_S3a_stable_ft/eval/metrics.json`](results/argon/B_S3a_stable_ft/eval/metrics.json)) eliminates crashes across all `15 × 10⁴` held-out test rollouts (`15/15` survived) and meets the RDF and VACF `v0` gates, while running `+16.4%` warm (`110.5 K` vs `94.9 K`, diffusion `+22.3%`) so `v0` remains the sharper equilibrium checkpoint (`v1_beats_v0_on_all_four = false` in [`results/argon/B_S3a_stable_ft/eval_multiseed/v0_vs_v1.json`](results/argon/B_S3a_stable_ft/eval_multiseed/v0_vs_v1.json)).
+- **Bundled release weights are argon only.** `checkpoints/argon_flow_v0.pt` covers LJ argon (`8 MB`). Published results in this repository are argon only (`results/argon/`); the model and pipeline code also support other systems, but those results are not released here. Large training `.pt` checkpoints stay untracked.
+- **Checkpoint choice matters.** Without a thermostat (`S6 = 0`), temperature can swing by tens of percent between checkpoints; for canonical evaluation use exact kinetic rescaling (`--energy_rescale`, Switch `S5`) or closed-loop NVT calibration (`--thermostat_nvt`).
+- **Not faster than classical MD on argon.** On pairwise LJ argon, OpenMM on CPU is still faster than an `l_max = 2` equivariant network. The payoff would come from replacing ab initio MD.
+- Under periodic boundaries the box breaks global rotation symmetry; equivariance is local only. The model has no Hamiltonian and therefore exhibits small total-energy drift under the reference force field (`−0.0105 kJ/mol/ns/dof` on `argon/h100_v1` and `−0.0298 kJ/mol/ns/dof` on `v0` across `15 × 10⁴` GPU steps, vs `−6.58e−5` for OpenMM NVE).
 
 ## Train and evaluate
 
 ```bash
 python scripts/gen_data.py --config configs/data/argon.yaml                         # reference MD data (OpenMM)
-python -m equitraj.train --config configs/argon/B_S3a_seed1.yaml                    # train
-python scripts/select_checkpoint.py --run results/argon/B_S3a_seed1 --steps 4000 --starts 4
-python scripts/evaluate.py --run results/argon/B_S3a_seed1 --steps 10000 --seeds 5 --starts 3
+python -m equitraj train --config configs/argon/h100_v1.yaml                        # train (or B_S3a_seed1.yaml)
+python -m equitraj select-checkpoint --run results/argon/h100_v1 --steps 2000 --starts 8
+python -m equitraj evaluate --run results/argon/h100_v1 --steps 10000 --seeds 5 --starts 3
 python scripts/make_results.py                                                      # rebuild RESULTS.md
 ```
 

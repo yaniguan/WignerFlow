@@ -26,6 +26,7 @@ import math
 
 import torch
 import torch.nn as nn
+from torch.utils.checkpoint import checkpoint
 
 from equitraj import so3
 from equitraj.layers import (
@@ -37,7 +38,7 @@ from equitraj.layers import (
     envelope,
     gaussian_rbf,
 )
-from equitraj.neighbors import brute_force, cell_list
+from equitraj.neighbors import resolve_neighbor_fn
 from equitraj.pair_masks import bond_hop_matrix
 from equitraj.prior import RepulsionPrior
 
@@ -49,8 +50,8 @@ def build_graph(pos, box, cutoff, lmax, method="brute_force"):
     Returns a dict with src, dst, vec (points from dst to src), dist, the edge Wigner-D matrices,
     plus precomputed block-compact Wigner views and m=0 spherical harmonics (`sh_m0`).
     """
-    fn = cell_list if method == "cell_list" else brute_force
     n = pos.shape[1]
+    fn = resolve_neighbor_fn(method, n)
     srcs, dsts, vecs = [], [], []
     for f in range(pos.shape[0]):
         s, d, v = fn(pos[f], None if box is None else box[f], cutoff)
@@ -73,8 +74,8 @@ def build_graph(pos, box, cutoff, lmax, method="brute_force"):
 
 def build_graph_compact(pos, box, cutoff, lmax, method="brute_force"):
     """Same neighbor graph as build_graph, storing only block-compact Wigner-D and `sh_m0`."""
-    fn = cell_list if method == "cell_list" else brute_force
     n = pos.shape[1]
+    fn = resolve_neighbor_fn(method, n)
     srcs, dsts, vecs = [], [], []
     for f in range(pos.shape[0]):
         s, d, v = fn(pos[f], None if box is None else box[f], cutoff)
@@ -95,8 +96,8 @@ def build_graph_compact(pos, box, cutoff, lmax, method="brute_force"):
 
 def build_graph_plain(pos, box, cutoff, method="brute_force"):
     """Same neighbor graph as build_graph but without Wigner matrices (for the non-equivariant baseline)."""
-    fn = cell_list if method == "cell_list" else brute_force
     n = pos.shape[1]
+    fn = resolve_neighbor_fn(method, n)
     srcs, dsts, vecs = [], [], []
     for f in range(pos.shape[0]):
         sr, ds, ve = fn(pos[f], None if box is None else box[f], cutoff)
@@ -132,6 +133,38 @@ def remove_com(vec, masses, batch=None, n_graphs=None):
     return vec - torch.einsum("n,bnd->bd", w, vec)[:, None, :]
 
 
+def angular_momentum(pos, vel, masses):
+    """Total angular momentum L = sum_i m_i (r_i - r_cm) x (v_i - v_cm) in amu * Å^2 / fs. Shape: (B, 3)."""
+    r = pos.double()
+    v = vel.double()
+    m = masses.to(device=r.device, dtype=torch.float64)
+    w = m / m.sum()
+    dr = r - torch.einsum("n,bnd->bd", w, r)[:, None, :]
+    dv = v - torch.einsum("n,bnd->bd", w, v)[:, None, :]
+    return torch.einsum("n,bnd->bd", m, torch.linalg.cross(dr, dv))
+
+
+def remove_angular_momentum(pos, vel, masses):
+    """Project out rigid-body center-of-mass translation and overall rotation for isolated molecules in vacuum."""
+    r = pos.double()
+    v = remove_com(vel.double(), masses)
+    if r.shape[1] < 2:
+        return v.to(vel.dtype)
+    m = masses.to(device=r.device, dtype=torch.float64)
+    w = m / m.sum()
+    dr = r - torch.einsum("n,bnd->bd", w, r)[:, None, :]
+    ang_mom = torch.einsum("n,bnd->bd", m, torch.linalg.cross(dr, v))
+    r2 = (dr * dr).sum(dim=-1)
+    eye = torch.eye(3, dtype=torch.float64, device=r.device)[None]
+    inertia = (
+        torch.einsum("n,bn->b", m, r2)[:, None, None] * eye
+        - torch.einsum("n,bni,bnj->bij", m, dr, dr)
+    )
+    omega = torch.einsum("bij,bj->bi", torch.linalg.pinv(inertia, rcond=1e-10), ang_mom)
+    v_clean = v - torch.linalg.cross(omega[:, None, :], dr)
+    return v_clean.to(vel.dtype)
+
+
 def timestep_embedding(t, dim):
     """Sinusoidal embedding of the flow time t in [0, 1]: (B,) -> (B, dim)."""
     half = dim // 2
@@ -152,9 +185,11 @@ class Denoiser(nn.Module):
     interpolated candidate frame x_t + tau * dx(y_tau).
     """
 
-    def __init__(self, lmax, c, heads, n_rbf, cutoff, n_blocks, parity, edge_dim=0, attention_version="v1"):
+    def __init__(self, lmax, c, heads, n_rbf, cutoff, n_blocks, parity, edge_dim=0,
+                 attention_version="v1", gradient_checkpointing=False):
         super().__init__()
         self.c = c
+        self.gradient_checkpointing = bool(gradient_checkpointing)
         self.y_in = nn.Linear(2, c, bias=False)  # 2 input vectors -> c vector channels
         self.scalar_in = MLP([c + 3, c, c])
         self.blocks = nn.ModuleList([
@@ -171,15 +206,16 @@ class Denoiser(nn.Module):
             graph = candidate_graph_fn(y_tau, tau_full)
         x = cond.clone()
         yt = y_tau.to(cond.dtype)
-        x[:, 1:4, :] = x[:, 1:4, :] + self.y_in(yt.transpose(1, 2))  # (B*N, 3, c)
+        x[:, 1:4, :] = x[:, 1:4, :] + self.y_in(yt.transpose(1, 2)).to(x.dtype)  # (B*N, 3, c)
         inv = torch.stack([yt[:, 0].norm(dim=-1), yt[:, 1].norm(dim=-1), (yt[:, 0] * yt[:, 1]).sum(-1)], -1)
         if tau_per_node.numel() == 1 and n_nodes > 1:
             t_emb = timestep_embedding(tau_per_node.reshape(1), self.c).to(inv.dtype).expand(n_nodes, -1)
         else:
             t_emb = timestep_embedding(tau_per_node, self.c).to(inv.dtype)
-        x[:, 0, :] = x[:, 0, :] + self.scalar_in(torch.cat([t_emb, inv], -1))
+        x[:, 0, :] = x[:, 0, :] + self.scalar_in(torch.cat([t_emb, inv], -1)).to(x.dtype)
+        use_ckpt = self.gradient_checkpointing and torch.is_grad_enabled()
         for blk in self.blocks:
-            x = blk(x, graph)
+            x = checkpoint(blk, x, graph, use_reentrant=False) if use_ckpt else blk(x, graph)
         return self.y_out(self.readout(x)[:, 1:4, :]).transpose(1, 2)  # (B*N, 2, 3)
 
 
@@ -189,7 +225,7 @@ class EquiTraj(nn.Module):
                  use_velocity=True, neighbor_method="brute_force", target="residual", stride_fs=1.0,
                  repulsion_prior=None, n_ff_types=0, use_charges=False, max_bond_hops=0,
                  geometry_aware=False, target_scaling="element_std", stride_conditioning=False,
-                 attention_version="v1"):
+                 attention_version="v1", gradient_checkpointing=False):
         super().__init__()
         if isinstance(n_ff_types, bool) or int(n_ff_types) != n_ff_types or n_ff_types < 0:
             raise ValueError("n_ff_types must be a nonnegative integer")
@@ -215,6 +251,7 @@ class EquiTraj(nn.Module):
         self.target_scaling = target_scaling
         self.stride_conditioning = bool(stride_conditioning)
         self.attention_version = attention_version
+        self.gradient_checkpointing = bool(gradient_checkpointing)
         c = channels
         bond_dim = min(16, c) if self.max_bond_hops > 0 else 0
         self.edge_dim = (1 if self.use_charges else 0) + bond_dim
@@ -264,6 +301,7 @@ class EquiTraj(nn.Module):
             self.denoiser = Denoiser(
                 lmax, c, heads, n_rbf, cutoff, n_denoiser, parity, edge_dim=self.edge_dim,
                 attention_version=self.attention_version,
+                gradient_checkpointing=self.gradient_checkpointing,
             )
         # optional short-range repulsion applied to predictions (equitraj/prior.py); when disabled no
         # module or buffer is registered, so state dicts are the same as before
@@ -379,17 +417,19 @@ class EquiTraj(nn.Module):
     def embed(self, types, v_norm, d_norm, graph, n_nodes, *, ff_types=None, charges=None, stride_emb=None):
         """Initial node features (n_nodes, S, c) for all frames."""
         s = so3.n_components(self.lmax)
-        x = torch.zeros(n_nodes, s, self.c, dtype=v_norm.dtype, device=v_norm.device)
         t = self.type_embed(types)
         if self.n_ff_types > 0 and ff_types is not None:
             t = t + self.ff_type_embed(ff_types)
         if self.use_charges and charges is not None:
-            t = t + self.charge_in(charges[:, None])
+            t = t + self.charge_in(charges[:, None]).to(t.dtype)
         if stride_emb is not None:
-            t = t + stride_emb
+            t = t + stride_emb.to(t.dtype)
         inv = torch.stack([v_norm.norm(dim=-1), d_norm.norm(dim=-1), (v_norm * d_norm).sum(-1)], -1)
-        x[:, 0, :] = self.scalar_in(torch.cat([t, inv], -1))
-        x[:, 1:4, :] = self.vec_in(torch.stack([v_norm, d_norm], -1))  # (n, 3, 2) -> (n, 3, c)
+        s0 = self.scalar_in(torch.cat([t, inv.to(t.dtype)], -1))
+        v1 = self.vec_in(torch.stack([v_norm, d_norm], -1))  # (n, 3, 2) -> (n, 3, c)
+        x = torch.zeros(n_nodes, s, self.c, dtype=s0.dtype, device=v_norm.device)
+        x[:, 0, :] = s0
+        x[:, 1:4, :] = v1.to(x.dtype)
 
         # "edge-degree" embedding: each edge adds a learned function of its length on the m=0
         # components in the edge frame, rotated back (= a function of the edge's spherical harmonics)
@@ -398,7 +438,7 @@ class EquiTraj(nn.Module):
         if self.edge_dim > 0 and "edge_attr" in graph:
             rbf = torch.cat([rbf, graph["edge_attr"].to(rbf.dtype)], dim=-1)
         rad = self.edge_radial(rbf).view(e, self.lmax + 1, self.c)
-        rad = rad * self.edge_type(t[graph["src"]])[:, None, :] * env[:, None, None]
+        rad = rad * self.edge_type(t[graph["src"]])[:, None, :].to(rad.dtype) * env[:, None, None].to(rad.dtype)
         sh_m0 = graph.get("sh_m0")
         if sh_m0 is not None:
             deg_idx = so3.degree_index(self.lmax, rad.device)
@@ -444,8 +484,9 @@ class EquiTraj(nn.Module):
             charges=None if q is None else q.repeat(b * k),
             stride_emb=stride_emb,
         )
+        use_ckpt = self.gradient_checkpointing and torch.is_grad_enabled()
         for blk in self.spatial:
-            x = blk(x, graph)
+            x = checkpoint(blk, x, graph, use_reentrant=False) if use_ckpt else blk(x, graph)
         x = self.temporal(x.view(b, k, n, *x.shape[1:]))  # (B, N, S, c)
 
         box_last = None if box is None else box
@@ -454,7 +495,7 @@ class EquiTraj(nn.Module):
         graph_last = self._attach_edge_attr(graph_last, n, pos.dtype, charges=q, bond_hops=bh)
         x = x.reshape(b * n, *x.shape[2:])
         for blk in self.fusion:
-            x = blk(x, graph_last)
+            x = checkpoint(blk, x, graph_last, use_reentrant=False) if use_ckpt else blk(x, graph_last)
         return x, graph_last
 
     # ------------------------------------------------------------ heads (overridden by the baseline in baselines.py)
@@ -561,8 +602,9 @@ class EquiTraj(nn.Module):
                                   bonds=bonds, stride_fs=stride_fs)
         v_last = self.base_velocity(pos, vel, stride_fs)
         y = self.targets_to_y(dx_target, v_target, v_last, types, masses=masses, stride_fs=stride_fs)
+        acc = torch.float64 if y.dtype == torch.float64 else torch.float32
         if self.head_type == "regression":
-            return ((self.regress(cond) - y) ** 2).mean()
+            return ((self.regress(cond).to(acc) - y.to(acc)) ** 2).mean()
         # flow matching: y_tau = (1 - tau) eps + tau y, target velocity y - eps
         eps = self.com_free_noise(b, types, masses, like=y)
         tau = torch.rand(b, dtype=y.dtype, device=y.device)
@@ -570,7 +612,7 @@ class EquiTraj(nn.Module):
         y_tau = (1 - tau_n)[:, None, None] * eps + tau_n[:, None, None] * y
         cand_fn = self._candidate_graph_builder(pos[:, -1], v_last, types, box, masses, graph, q, bh, stride_fs)
         pred = self.denoise(cond, graph, y_tau, tau_n, candidate_graph_fn=cand_fn)
-        return ((pred - (y - eps)) ** 2).mean()
+        return ((pred.to(acc) - (y - eps).to(acc)) ** 2).mean()
 
     # ------------------------------------------------------------ prediction
 
@@ -617,11 +659,17 @@ class EquiTraj(nn.Module):
 
 
 def make_model(n_types, k, stride_fs, **cfg):
-    """Build the model named by cfg["arch"]: "equi" (default, EquiTraj) or "plain" (non-equivariant baseline)."""
+    """Build the model named by cfg["arch"]: "equi" (default), "plain", or "trajcast"."""
     cfg = dict(cfg)
     arch = cfg.pop("arch", "equi")
     if arch == "plain":
         from equitraj.baselines import PlainTraj  # noqa: PLC0415
 
         return PlainTraj(n_types=n_types, k=k, stride_fs=stride_fs, **cfg)
+    if arch == "trajcast":
+        from equitraj.baselines import TrajCastBaseline  # noqa: PLC0415
+
+        return TrajCastBaseline(n_types=n_types, k=k, stride_fs=stride_fs, **cfg)
+    if arch != "equi":
+        raise ValueError(f"Unknown model arch {arch!r}; expected 'equi', 'plain', or 'trajcast'")
     return EquiTraj(n_types=n_types, k=k, stride_fs=stride_fs, **cfg)

@@ -35,6 +35,8 @@ Errors are relative unless marked Å; the temperature column shows the signed er
 | argon/distill_1step, step 10000 | flow | residual | 1 | 50 | 15 × 10000 | 15/15 | 82.6 / 94.9 (-13.0%) | -0.0595 (gt -6.58e-05) | -0.108 | -0.155 | 0.0327 | 0.0215 | 0.00348 | 0.201 | **fail** |
 | argon/distill_2step, step 10000 | flow | residual | 1 | 50 | 15 × 10000 | 15/15 | 77.1 / 94.9 (-18.7%) | -0.0844 (gt -6.58e-05) | -0.158 | -0.222 | 0.0371 | 0.038 | 0.0109 | 0.28 | **fail** |
 | argon/distill_4step_teacher, step 10000 | flow | residual | 1 | 50 | 15 × 10000 | 15/15 | 118.9 / 94.9 (+25.3%) | +0.207 (gt -6.58e-05) | +0.19 | +0.298 | 0.0104 | 0.0606 | 0.0306 | 0.282 | **fail** |
+| argon/h100_v1, step 2000 | flow | residual | 1 | 50 | 15 × 10000 | 15/15 | 95.9 / 94.9 (+1.0%) | -0.0105 (gt -6.58e-05) | +0.0148 | +0.0121 | 0.0182 | 0.0132 | 0.0157 | 0.00909 | pass |
+| argon/trajcast_h100, step 36000 | regression | residual | 1 | 50 | 3 × 10000 | 3/3 | 78.8 / 94.9 (-16.9%) | -0.0312 (gt -6.58e-05) | -0.152 | -0.201 | 0.0494 | 0.0294 | 0.0277 | 0.351 | **fail** |
 
 ## Reading the `kinematics` and `energy` diagnostics (`metrics.json`)
 
