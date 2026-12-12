@@ -1,0 +1,55 @@
+{
+  "cpu": "x86_64",
+  "threads": 2,
+  "torch": "2.15.0+cpu",
+  "config": "configs/argon/B_genfunc.yaml",
+  "atoms": 32,
+  "box_A": 11.560300827026367,
+  "temperature_K": 95.0,
+  "stride_fs": 50.0,
+  "dtype": "float64",
+  "note": "freshly initialized weights: structure of the map only, not accuracy",
+  "maps": {
+    "genfunc_n_iter3": {
+      "symplecticity_residual": 1.5250608453740218e-06,
+      "wall_s": 49.983687940999516,
+      "max_atom_momentum_change_amu_A_per_fs": 0.00025628429459663036,
+      "total_momentum_change_amu_A_per_fs": 2.9544509200229996e-16,
+      "n_solves": 1,
+      "n_not_converged": 0,
+      "tol": 0.0001
+    },
+    "genfunc_n_iter8": {
+      "symplecticity_residual": 4.276637996197716e-14,
+      "wall_s": 159.40459362500042,
+      "max_atom_momentum_change_amu_A_per_fs": 0.00025628429479981424,
+      "total_momentum_change_amu_A_per_fs": 1.3869656291520815e-16,
+      "n_solves": 1,
+      "n_not_converged": 0,
+      "tol": 0.0001
+    },
+    "regression_k1": {
+      "symplecticity_residual": 0.19121983691429684,
+      "wall_s": 8.262745652999001,
+      "model": "EquiTraj, head regression, k = 1, same encoder settings"
+    }
+  },
+  "cutoff_A": 5.0,
+  "scales": {
+    "v_std_A_per_fs": 0.014061491028298548,
+    "dx_std_A": 0.7030745514149274,
+    "out_v_std_A_per_fs": 0.0014061491028298549,
+    "out_dx_std_A": 0.07030745514149274
+  },
+  "command": [
+    "python",
+    "scripts/genfunc_symplecticity.py",
+    "--n_iter",
+    "3",
+    "8",
+    "--threads",
+    "2",
+    "--out",
+    "results/bench/genfunc_symplecticity_cpu.json"
+  ]
+}
