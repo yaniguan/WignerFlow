@@ -53,3 +53,65 @@ def test_monitor_accepts_min_dist():
     import inspect
 
     assert "min_dist" in inspect.signature(StabilityMonitor).parameters
+
+
+def _write_traj(path, n_frames, seed):
+    from equitraj.trajfile import TrajWriter
+
+    # trajectory files are in nm and nm/ps: 4 atoms 0.45 nm apart in a 0.9 nm box, ~0.3 nm/ps thermal speed
+    rng = np.random.default_rng(seed)
+    base = np.array([[0.0, 0.0, 0.0], [0.45, 0.0, 0.0], [0.0, 0.45, 0.0], [0.45, 0.45, 0.45]]) + 0.2
+    v = rng.normal(0, 0.3, (4, 3))
+    writer = TrajWriter(path, 4, [39.948] * 4, ["Ar"] * 4, dict(complete=True, dt_fs=5.0, save_every=1, periodic=True))
+    for t in range(n_frames):
+        pos = base + v * 0.005 * t + rng.normal(0, 0.001, (4, 3))
+        writer.add(pos.astype(np.float32), v.astype(np.float32), np.zeros((4, 3)), 0.0, 0.1, np.eye(3) * 0.9,
+                   t * 0.005)
+    writer.close()
+
+
+def test_evaluate_writes_overlap_threshold_and_min_pair_distances(tmp_path, monkeypatch):
+    """End to end: a 2-step CPU training run, then scripts/evaluate.py records the threshold it used."""
+    import json
+    import sys
+
+    import yaml
+
+    from equitraj.train import main as train_main
+    from scripts.evaluate import main as evaluate_main
+
+    data_dir, run_dir = tmp_path / "data", tmp_path / "run"
+    data_dir.mkdir()
+    _write_traj(data_dir / "traj_000.h5", 24, 0)
+    _write_traj(data_dir / "traj_001.h5", 24, 1)
+    (data_dir / "config.yaml").write_text(yaml.safe_dump({"split": {"train": [0], "val": [1], "test": [1]}}))
+    cfg = {"name": "overlap_eval", "seed": 0, "data_dir": str(data_dir), "stride_steps": 2, "k": 2,
+           "model": {"head": "regression", "lmax": 1, "channels": 4, "heads": 2, "n_rbf": 4,
+                     "cutoff": 4.0, "n_spatial": 1, "n_fusion": 1},
+           "train": {"batch_size": 2, "lr": 1.0e-3, "steps": 2, "warmup": 1, "noise_sigma": 0.01,
+                     "unroll": [[0, 1]], "backprop": "truncated", "workers": 0, "ckpt_minutes": 10000},
+           "eval": {"every": 1000, "val_batches": 1, "rollout_steps": 1, "rollout_starts": 1, "sampling_steps": 1},
+           "out_dir": str(run_dir)}
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(cfg))
+    monkeypatch.setattr(sys, "argv", ["train", "--config", str(tmp_path / "config.yaml"), "--device", "cpu",
+                                      "--no_tensorboard"])
+    prev = torch.get_default_dtype()
+    torch.set_default_dtype(torch.float32)
+    try:
+        train_main()
+        for extra, rule in (([], "contact"), (["--min_dist_A", "1.25"], "cli")):
+            out = tmp_path / ("eval_" + rule)
+            evaluate_main(["--run", str(run_dir), "--ckpt", "ckpt.pt", "--steps", "4", "--seeds", "1",
+                           "--starts", "2", "--device", "cpu", "--out", str(out), *extra])
+            st = json.loads((out / "metrics.json").read_text())["stability"]
+            assert rule in st["min_dist_rule"]
+            if rule == "cli":
+                assert st["min_dist_A"] == 1.25
+            else:
+                assert 2.0 < st["min_dist_A"] < 4.5  # 0.75 x the ~4.5 Å contact distance of the data
+            dmins = st["min_pair_distance_per_rollout"]
+            assert len(dmins) == 2
+            assert all(d is None or d > 0 for d in dmins)
+            assert any(d is not None for d in dmins)
+    finally:
+        torch.set_default_dtype(prev)
