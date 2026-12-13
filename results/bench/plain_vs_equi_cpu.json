@@ -1,0 +1,52 @@
+{
+  "cpu": "x86_64",
+  "threads": 1,
+  "torch": "2.15.0+cpu",
+  "atoms": 256,
+  "sampling_steps": 10,
+  "reps": 3,
+  "rotation_det": 0.9999999747329412,
+  "note": "freshly initialized weights: cost and built-in symmetry only, not accuracy",
+  "arms": {
+    "equi": {
+      "config": "configs/argon/B_S3a_seed1.yaml",
+      "n_params": 1945520,
+      "augment_o3": false,
+      "rotation_error_dx_A": 6.318092346191406e-06,
+      "rotation_error_v_A_per_fs": 3.933906555175781e-06,
+      "max_abs_dx_A": 5.659304618835449,
+      "latency": {
+        "n": 3,
+        "wall_s_median": 3.344524308999098,
+        "cpu_s_median": 3.3446295090000007
+      }
+    },
+    "plain": {
+      "config": "configs/argon/B_plain_seed1.yaml",
+      "n_params": 2015046,
+      "augment_o3": false,
+      "rotation_error_dx_A": 0.5224791765213013,
+      "rotation_error_v_A_per_fs": 0.5455305576324463,
+      "max_abs_dx_A": 4.747336387634277,
+      "latency": {
+        "n": 3,
+        "wall_s_median": 0.49210592199960956,
+        "cpu_s_median": 0.49211155500000103
+      },
+      "latency_rotation_filter": {
+        "n": 3,
+        "wall_s_median": 0.49640710500170826,
+        "cpu_s_median": 0.4964344159999996
+      }
+    },
+    "plain_aug": {
+      "config": "configs/argon/B_plain_aug_seed1.yaml",
+      "n_params": 2015046,
+      "augment_o3": true,
+      "rotation_error_dx_A": 0.5224791765213013,
+      "rotation_error_v_A_per_fs": 0.5455305576324463,
+      "max_abs_dx_A": 4.747336387634277,
+      "latency": "same network as plain"
+    }
+  }
+}
