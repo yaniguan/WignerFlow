@@ -55,6 +55,7 @@ class GenFuncTraj(nn.Module):
         self.stride_fs = float(stride_fs)
         self.n_iter, self.tol = int(n_iter), float(tol)
         self.head_type = "genfunc"
+        self.deterministic = True
         self.target = "residual"
         self.target_scaling = "element_std"
         self.use_velocity = True

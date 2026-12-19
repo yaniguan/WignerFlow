@@ -126,3 +126,54 @@ def test_train_two_steps_with_arch_genfunc(tmp_path, monkeypatch):
     assert ckpt["step"] == 2
     assert ckpt["cfg"]["model"]["arch"] == "genfunc"
     assert all(torch.isfinite(t).all() for t in ckpt["model"].values() if torch.is_tensor(t) and t.is_floating_point())
+
+
+
+def test_evaluate_genfunc_is_deterministic_and_logs_convergence(tmp_path, monkeypatch):
+    """Issue #129: genfunc is deterministic (seeds_per_start == 1) and logs solve counters."""
+    import json
+    from equitraj.train import main as train_main
+    from scripts.evaluate import main as eval_main
+
+    data_dir, out_dir = tmp_path / "data", tmp_path / "run"
+    data_dir.mkdir()
+    _write_traj(data_dir / "traj_000.h5", 24, 0)
+    _write_traj(data_dir / "traj_001.h5", 24, 1)
+    _write_traj(data_dir / "traj_002.h5", 24, 2)
+    (data_dir / "config.yaml").write_text(yaml.safe_dump({"split": {"train": [0], "val": [1], "test": [2]}}))
+    cfg = {"name": "genfunc_eval_smoke", "seed": 0, "data_dir": str(data_dir), "stride_steps": 2, "k": 1,
+           "model": {"arch": "genfunc", **SMALL, "n_iter": 2},
+           "train": {"batch_size": 2, "lr": 1.0e-3, "steps": 2, "warmup": 1, "noise_sigma": 0.01,
+                     "unroll": [[0, 1]], "backprop": "truncated", "workers": 0, "ckpt_minutes": 10000},
+           "eval": {"every": 2, "val_batches": 1, "rollout_steps": 2, "rollout_starts": 1, "sampling_steps": 1},
+           "out_dir": str(out_dir)}
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(yaml.safe_dump(cfg))
+    monkeypatch.setattr(sys, "argv", ["train", "--config", str(config_path), "--device", "cpu", "--no_tensorboard"])
+    prev = torch.get_default_dtype()
+    torch.set_default_dtype(torch.float32)
+    try:
+        train_main()
+        eval_out = tmp_path / "eval_out"
+        eval_main([
+            "--run", str(out_dir),
+            "--ckpt", str(out_dir / "ckpt.pt"),
+            "--device", "cpu",
+            "--steps", "3",
+            "--starts", "1",
+            "--seeds", "5",
+            "--out", str(eval_out),
+        ])
+    finally:
+        torch.set_default_dtype(prev)
+
+    metrics = json.loads((eval_out / "metrics.json").read_text(encoding="utf-8"))
+    assert metrics["head"] == "genfunc"
+    assert metrics["seeds_per_start"] == 1
+    assert metrics["n_rollouts"] == 1
+    assert metrics["v0_verdict"] == "not applicable (short run)"
+    gf_info = metrics["genfunc"]
+    assert gf_info is not None
+    assert gf_info["n_solves"] >= 3
+    assert gf_info["n_not_converged"] >= 0
+    assert gf_info["n_iter"] == 2 and "tol" in gf_info

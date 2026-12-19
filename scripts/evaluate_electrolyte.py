@@ -91,7 +91,7 @@ def main(argv=None):
     t_gt = float(np.mean([temperature(torch.from_numpy(v[::max(1, len(v) // 50)].copy()), ds.masses).mean().item()
                           for v in gt_v]))
 
-    deterministic = model.head_type == "regression"
+    deterministic = getattr(model, "deterministic", model.head_type == "regression")
     seeds = 1 if deterministic else args.seeds
     starts = []
     for i in range(args.starts):

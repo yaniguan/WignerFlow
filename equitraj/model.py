@@ -240,6 +240,7 @@ class EquiTraj(nn.Module):
         self.lmax, self.c, self.cutoff, self.k = lmax, channels, cutoff, k
         self.n_rbf = n_rbf
         self.head_type = head
+        self.deterministic = head == "regression"
         self.use_velocity = use_velocity
         self.neighbor_method = neighbor_method
         self.target = target
