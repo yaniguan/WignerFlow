@@ -111,7 +111,7 @@ def main(argv=None):
     n_atoms = len(ds.types)
     elements = [str(e) for e in ds.meta["elements"]]
     z_nums = [ATOMIC_NUM.get(e, 6) for e in elements]
-    deterministic = model.head_type == "regression"
+    deterministic = getattr(model, "deterministic", model.head_type == "regression")
     seeds = 1 if deterministic else args.seeds
 
     gt_x = [np.asarray(p[::f]) for p in ds.pos]

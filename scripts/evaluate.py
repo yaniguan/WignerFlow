@@ -125,7 +125,7 @@ def main(argv=None):
     k, f, dt = cfg["k"], ds.f, ds.stride_fs
     n_atoms = len(ds.types)
     is_ff = cfg.get("kind") == "ff"
-    deterministic = is_ff or model.head_type == "regression"
+    deterministic = is_ff or getattr(model, "deterministic", model.head_type == "regression")
     seeds = 1 if deterministic else args.seeds  # the regression head gives the same rollout for every seed
 
     # ---- ground-truth reference at the model stride, from the test trajectories ----
@@ -210,6 +210,9 @@ def main(argv=None):
             eff_precision = predictor.effective_precision
         if args.rotation_filter:
             predictor = RandomRotationPredictor(model, predictor=predictor)
+        if getattr(model, "head_type", None) == "genfunc":
+            model.n_solves = 0
+            model.n_not_converged = 0
         out = rollout(model, pos, vel, ds.types, box, ds.masses, args.steps, sampling_steps=args.sampling_steps,
                       save_every=1, t_max=t_max, t_min=t_min, thermostat=thermostat, predictor=predictor,
                       min_dist=min_dist, energy_filter=energy_filter)
@@ -234,6 +237,12 @@ def main(argv=None):
          "seeds_per_start": seeds, "thermostat_tau_fs": args.thermostat_tau_fs,
          "thermostat_target_K": t_target, "thermostat_target_source": t_target_source, "T_ground_truth_K": t_gt,
          "rotation_filter": bool(args.rotation_filter),
+         "genfunc": None if (is_ff or getattr(model, "head_type", None) != "genfunc") else {
+             "n_iter": int(model.n_iter),
+             "tol": float(model.tol),
+             "n_solves": int(model.n_solves),
+             "n_not_converged": int(model.n_not_converged),
+         },
          "energy_filter": None if energy_filter is None else {
              "kind": args.energy_filter,
              "U_ref": "exact LJ argon (equitraj/energy.py)" if args.energy_filter == "lj"
