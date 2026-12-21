@@ -15,6 +15,8 @@ import copy
 
 import numpy as np
 
+from equitraj.verdict import v0_passed
+
 ARMS = {"equi": "B_S3a_seed{seed}", "plain": "B_plain_seed{seed}", "plain_aug": "B_plain_aug_seed{seed}"}
 
 # settings named after the existing argon configs: "base" = data/argon at a 10-step (50 fs) stride as in
@@ -55,7 +57,7 @@ def seed_summary(m):
         "T_rel_err": None if t_m is None else (t_m - t_gt) / t_gt,
         "rdf_l1": m.get("rdf", {}).get("l1"),
         "s_per_step": None if not speed.get("s_per_step_batch") else speed["s_per_step_batch"] / m["n_rollouts"],
-        "v0_pass": isinstance(m.get("v0_verdict"), dict) and bool(m["v0_verdict"].get("all_pass")),
+        "v0_pass": v0_passed(m),
     }
 
 
@@ -73,14 +75,65 @@ def bootstrap_diff(a, b, stat, n_boot=10000, seed=0, level=0.90):
     return {"estimate": float(stat(a) - stat(b)), "ci_lo": float(lo), "ci_hi": float(hi), "level": level}
 
 
-def compare_arms(equi_metrics, aug_metrics, plain_metrics=None, n_boot=10000, seed=0):
+def protocol_key(m):
+    """Evaluation protocol of one metrics.json dict: every field that must match across the compared files."""
+    st = m.get("stability") or {}
+    return {"steps": m.get("steps"), "n_rollouts": m.get("n_rollouts"), "split": m.get("split"),
+            "min_dist_rule": st.get("min_dist_rule"), "min_dist_A": st.get("min_dist_A"),
+            "thermostat_tau_fs": float(m.get("thermostat_tau_fs") or 0.0),
+            "energy_filter": m.get("energy_filter"), "rotation_filter": bool(m.get("rotation_filter", False))}
+
+
+def check_protocol(files):
+    """files: {label: metrics dict}. Raises ValueError naming every file whose protocol differs from the first
+    file's, or that is not a model-only test-split evaluation (no thermostat, energy filter or rotation filter)."""
+    if not files:
+        return None
+    labels = list(files)
+    ref = protocol_key(files[labels[0]])
+    bad = []
+    for label in labels:
+        key = protocol_key(files[label])
+        diff = [k for k in key if key[k] != ref[k]]
+        if key["split"] != "test":
+            diff.append("split != test")
+        if key["thermostat_tau_fs"] > 0:
+            diff.append("thermostat")
+        if key["energy_filter"] not in (None, "", "none", False):
+            diff.append("energy_filter")
+        if key["rotation_filter"]:
+            diff.append("rotation_filter")
+        if diff:
+            bad.append(f"{label}: {', '.join(sorted(set(diff)))}")
+    if bad:
+        raise ValueError(f"metrics files do not share one model-only test protocol (reference {labels[0]}: "
+                         f"{ref}); offending files:\n  " + "\n  ".join(bad))
+    return ref
+
+
+def compare_arms(equi_metrics, aug_metrics, plain_metrics=None, n_boot=10000, seed=0, allow_mixed=False,
+                 labels=None, bench_speed=None):
     """Issue #125 verdict for one setting. Each argument is a list of metrics.json dicts, one per seed.
 
     success: equi has a longer median time to failure AND a smaller |T error|, both with the 90% interval
              of the difference excluding 0.
     kill:    both intervals include 0 and the augmented plain model is faster per step.
     Otherwise inconclusive.
+
+    Every file must share one protocol (steps, rollouts, test split, overlap rule and threshold, no
+    thermostat / energy filter / rotation filter); a ValueError lists the offending files unless allow_mixed.
+    labels: optional {"equi": [...], "plain_aug": [...], "plain": [...]} file names for that message.
+    bench_speed: optional {"equi_s_per_step", "plain_s_per_step", "device", "path"} from a same-device
+    eager-vs-eager bench; when given it decides aug_faster instead of the evaluation wall times, which may
+    come from different devices or rollout paths.
     """
+    inputs = {"equi": equi_metrics, "plain_aug": aug_metrics, "plain": plain_metrics or []}
+    labels = labels or {}
+    files = {}
+    for arm, ms in inputs.items():
+        names = labels.get(arm) or [f"{arm}[{i}]" for i in range(len(ms))]
+        files.update(zip(names, ms))
+    protocol = None if allow_mixed else check_protocol(files)
     eq = [seed_summary(m) for m in equi_metrics]
     au = [seed_summary(m) for m in aug_metrics]
     arms = {"equi": eq, "plain_aug": au}
@@ -89,9 +142,14 @@ def compare_arms(equi_metrics, aug_metrics, plain_metrics=None, n_boot=10000, se
     ttf = bootstrap_diff([r["time_to_failure_steps"] for r in eq], [r["time_to_failure_steps"] for r in au],
                          np.median, n_boot, seed)
     terr = bootstrap_diff(_abs_t(eq), _abs_t(au), np.mean, n_boot, seed + 1)
-    eq_speed = [r["s_per_step"] for r in eq if r["s_per_step"] is not None]
-    au_speed = [r["s_per_step"] for r in au if r["s_per_step"] is not None]
-    aug_faster = bool(eq_speed and au_speed and np.median(au_speed) < np.median(eq_speed))
+    if bench_speed is not None:
+        aug_faster = bool(bench_speed["plain_s_per_step"] < bench_speed["equi_s_per_step"])
+        speed_source = {"kind": "bench", **bench_speed}
+    else:
+        eq_speed = [r["s_per_step"] for r in eq if r["s_per_step"] is not None]
+        au_speed = [r["s_per_step"] for r in au if r["s_per_step"] is not None]
+        aug_faster = bool(eq_speed and au_speed and np.median(au_speed) < np.median(eq_speed))
+        speed_source = {"kind": "evaluate.py speed (s_per_step_batch / n_rollouts)"}
     if ttf["ci_lo"] > 0 and terr["ci_hi"] < 0:
         verdict = "success: equivariance helps (outside the 90% seed-bootstrap interval)"
     elif ttf["ci_lo"] <= 0 <= ttf["ci_hi"] and terr["ci_lo"] <= 0 <= terr["ci_hi"] and aug_faster:
@@ -117,4 +175,6 @@ def compare_arms(equi_metrics, aug_metrics, plain_metrics=None, n_boot=10000, se
             "equi_minus_aug_time_to_failure_steps": ttf,
             "equi_minus_aug_abs_T_rel_err": terr,
             "aug_faster_per_step": aug_faster,
+            "speed_source": speed_source,
+            "protocol": protocol if protocol is not None else "mixed (allow_mixed)",
             "verdict": verdict}

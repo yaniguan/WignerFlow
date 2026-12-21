@@ -101,3 +101,42 @@ def test_learned_energy_offset_cancels():
 def test_filtered_runs_get_no_v0_verdict():
     assert v0_not_applicable_reason(10000, 15, 0.0, "ff") == "not applicable (energy filter)"
     assert v0_not_applicable_reason(10000, 15, 0.0, None) is None
+
+
+def test_fallback_ignores_post_crash_steps_and_make_results_renders_fallback():
+    from scripts.make_results import v0_cell
+
+    class _CrashingThenFallback(torch.nn.Module):
+        k = 3
+        head_type = "flow"
+
+        def __init__(self):
+            super().__init__()
+            self.w = torch.nn.Parameter(torch.zeros(1))
+            self.calls = 0
+
+        def predict(self, pos, vel, types, box, masses, n_steps=1, **_):
+            self.calls += 1
+            dx = torch.zeros_like(pos[:, -1])
+            if self.calls == 1:
+                # rollout 0 overlaps immediately (crash at step 1); rollout 1 stays healthy
+                dx[0, 0] = pos[0, -1, 1] - pos[0, -1, 0]
+            return dx, vel[:, -1] * 0.9
+
+    x, v, box = _fcc()
+    n = x.shape[0]
+    pos = torch.stack([x - (2 - f) * 10.0 * v for f in range(3)])[None].repeat(2, 1, 1, 1).float()
+    vel = torch.stack([v] * 3)[None].repeat(2, 1, 1, 1).float()
+    masses, types = torch.full((n,), AR), torch.zeros(n, dtype=torch.long)
+    out = rollout(_CrashingThenFallback(), pos, vel, types, box[None].repeat(2, 1, 1), masses,
+                  4, sampling_steps=1, check_every=1, min_dist=1.0, energy_filter=lj_energy_fn())
+    assert int(out["crash_step"][0]) == 1 and int(out["crash_step"][1]) == -1
+    # rollout 0 crashed at step 1, so fallback_steps[0] cannot exceed 1 even though 4 steps ran
+    assert out["energy_filter"]["fallback_steps"][0] <= 1
+
+    cell = v0_cell({
+        "steps": 10000, "n_rollouts": 15, "thermostat_tau_fs": 0.0,
+        "energy_filter": {"kind": "lj", "fallback_frac": 0.003},
+        "v0_verdict": "not applicable (energy filter)",
+    })
+    assert cell == "n/a (energy filter; fallback 0.3%)"

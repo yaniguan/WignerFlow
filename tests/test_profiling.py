@@ -243,3 +243,21 @@ def test_profile_training_micro_batch_matches_full_batch_and_writes_json(tmp_pat
     assert opts["noise_v_ratio"] == 0.5
     assert opts["verlet_skin"] == 0.8
     assert torch.allclose(opts["noise_type_scale"], torch.tensor([1.2, 1.0], dtype=F32))
+
+
+def test_time_neighbor_list_tracks_genfunc_and_plain():
+    from equitraj.model import make_model
+    from equitraj.profiling import StepTimer
+
+    pos, vel, box, types, masses = system(b=1, frames=2)
+    gf = make_model(n_types=2, k=1, stride_fs=10.0, arch="genfunc", channels=8, n_enc=1, cutoff=3.5, n_rbf=8, n_iter=2)
+    t_gf = StepTimer()
+    with time_neighbor_list(t_gf):
+        gf.predict(pos[:, -1:], vel[:, -1:], types, box, masses)
+    assert t_gf.summary()["phases"]["neighbor_list"]["calls"] > 0
+
+    pl = make_model(n_types=2, k=2, stride_fs=10.0, arch="plain", channels=8, layers=1, cutoff=3.5, n_rbf=8)
+    t_pl = StepTimer()
+    with time_neighbor_list(t_pl):
+        pl.predict(pos, vel, types, box, masses, n_steps=1)
+    assert t_pl.summary()["phases"]["neighbor_list"]["calls"] > 0

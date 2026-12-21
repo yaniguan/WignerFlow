@@ -83,6 +83,8 @@ class PlainBlock(nn.Module):
 
 
 class PlainTraj(EquiTraj):
+    supports_fast_rollout = False  # FastRollout needs the equivariant modules that PlainTraj replaces
+
     def __init__(self, n_types, channels=128, heads=8, n_rbf=32, cutoff=5.0, k=3, n_spatial=2, n_fusion=2, n_denoiser=2,
                  head="flow", use_velocity=True, neighbor_method="brute_force", target="residual", stride_fs=1.0,
                  lmax=None, parity=None, smooth_attention=False, attention_version=None, **_unused):
