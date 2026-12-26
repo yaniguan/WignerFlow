@@ -146,7 +146,7 @@ def rollout(model, pos, vel, types, box, masses, n_steps, sampling_steps=10, sav
         x_new = x[:, -1] + dx.double()
         if efilter_fn is not None:
             v_new, fb = energy_rescale(v_new, masses, efilter_fn(x_new, box), h0)
-            fallback += fb.long()
+            fallback += (fb & (crash < 0)).long()
         if constraint_projector is not None:
             x_new, v_new, stats = constraint_projector(x_new, v_new, masses, box)
             projection_diagnostics.append({"step": global_step, **stats})

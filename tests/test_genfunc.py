@@ -86,6 +86,13 @@ def test_genfunc_rejects_history_longer_than_one():
         GenFuncTraj(n_types=1, k=3, **SMALL)
 
 
+def test_fast_rollout_rejects_the_genfunc_head():
+    from equitraj.fast import FastRollout
+
+    with pytest.raises(ValueError, match="FastRollout supports"):
+        FastRollout(_model("genfunc"))
+
+
 def _write_traj(path, n_frames, seed):
     # trajectory files are in nm and nm/ps: 4 atoms 0.45 nm apart in a 0.9 nm box, ~0.3 nm/ps thermal speed
     rng = np.random.default_rng(seed)
@@ -164,6 +171,12 @@ def test_evaluate_genfunc_is_deterministic_and_logs_convergence(tmp_path, monkey
             "--seeds", "5",
             "--out", str(eval_out),
         ])
+        # FastRollout does not support the genfunc head: --fast and reduced precision are argument errors
+        for extra in (["--fast"], ["--precision", "bf16"]):
+            with pytest.raises(SystemExit) as exc:
+                eval_main(["--run", str(out_dir), "--ckpt", str(out_dir / "ckpt.pt"), "--device", "cpu",
+                           "--steps", "3", "--starts", "1", "--out", str(tmp_path / "eval_fast"), *extra])
+            assert exc.value.code == 2
     finally:
         torch.set_default_dtype(prev)
 
@@ -172,8 +185,43 @@ def test_evaluate_genfunc_is_deterministic_and_logs_convergence(tmp_path, monkey
     assert metrics["seeds_per_start"] == 1
     assert metrics["n_rollouts"] == 1
     assert metrics["v0_verdict"] == "not applicable (short run)"
+    assert metrics["fast_rollout"] is False
     gf_info = metrics["genfunc"]
     assert gf_info is not None
     assert gf_info["n_solves"] >= 3
     assert gf_info["n_not_converged"] >= 0
     assert gf_info["n_iter"] == 2 and "tol" in gf_info
+
+
+def test_genfunc_symplecticity_ckpt_loads_scales_and_rejects_cutoff(tmp_path):
+    from scripts.genfunc_symplecticity import main as symp_main
+
+    model_cfg = {"arch": "genfunc", "channels": 8, "layers": 1, "cutoff": 5.0, "n_rbf": 8,
+                 "n_iter": 3, "tol": 1e-6}
+    stride_fs = 50.0
+    torch.manual_seed(0)
+    gf = make_model(n_types=1, k=1, stride_fs=stride_fs, **model_cfg)
+    gf.v_std.fill_(0.0042)
+    gf.dx_std.fill_(0.21)
+    gf.out_v_std.fill_(0.00042)
+    gf.out_dx_std.fill_(0.021)
+    ckpt_path = tmp_path / "best.pt"
+    torch.save({
+        "model": gf.state_dict(),
+        "step": 42,
+        "stride_fs": stride_fs,
+        "elements": ["Ar"],
+        "cfg": {"k": 1, "stride_steps": 10, "model": model_cfg},
+    }, ckpt_path)
+
+    with pytest.raises(SystemExit) as exc:
+        symp_main(["--ckpt", str(ckpt_path), "--cutoff", "4.0"])
+    assert exc.value.code == 2
+
+    out_path = tmp_path / "symp.json"
+    rep = symp_main(["--ckpt", str(ckpt_path), "--fcc_m", "2", "--n_iter", "8", "--threads", "1",
+                     "--out", str(out_path)])
+    assert rep["checkpoint"] == str(ckpt_path)
+    assert rep["train_step"] == 42
+    assert rep["scales"]["v_std_A_per_fs"] == pytest.approx(0.0042, rel=1e-5)
+    assert rep["maps"]["genfunc_n_iter8"]["symplecticity_residual"] < 1e-4

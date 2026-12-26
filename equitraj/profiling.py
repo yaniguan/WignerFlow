@@ -111,21 +111,32 @@ class StepTimer:
 
 @contextlib.contextmanager
 def time_neighbor_list(timer, phase="neighbor_list"):
-    """Time every equitraj.model.build_graph call (neighbor list + edge Wigner matrices) as `phase`.
+    """Time neighbor-list / graph construction calls across EquiTraj, GenFuncTraj, and PlainTraj.
 
-    Temporarily replaces the module attribute that EquiTraj.encode looks up; restored on exit.
+    Temporarily replaces module-level build_graph / build_graph_plain attributes; restored on exit.
     """
-    original = model_module.build_graph
+    from equitraj import baselines as baselines_module
+    from equitraj import genfunc as genfunc_module
 
-    def timed(*args, **kwargs):
-        with timer.phase(phase):
-            return original(*args, **kwargs)
+    orig_model = model_module.build_graph
+    orig_genfunc = genfunc_module.build_graph
+    orig_plain = baselines_module.build_graph_plain
 
-    model_module.build_graph = timed
+    def _wrap(fn):
+        def timed(*args, **kwargs):
+            with timer.phase(phase):
+                return fn(*args, **kwargs)
+        return timed
+
+    model_module.build_graph = _wrap(orig_model)
+    genfunc_module.build_graph = _wrap(orig_genfunc)
+    baselines_module.build_graph_plain = _wrap(orig_plain)
     try:
         yield
     finally:
-        model_module.build_graph = original
+        model_module.build_graph = orig_model
+        genfunc_module.build_graph = orig_genfunc
+        baselines_module.build_graph_plain = orig_plain
 
 
 # ---------------------------------------------------------------- training-step breakdown

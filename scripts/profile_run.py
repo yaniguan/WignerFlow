@@ -174,6 +174,11 @@ def main():
         train["schedule_m_final"] = unroll_length(tc["unroll"], tc["steps"])
         train["noise_sigma"] = noise
         train["workers"] = workers
+        train["samples_per_s"] = (
+            float(train["steps_per_s"]) * int(bs) if train.get("steps_per_s") is not None else None
+        )
+        if getattr(train_model, "head_type", None) == "genfunc":
+            train["note"] = "forward phase includes inner autograd.grad fixed-point iterations for genfunc solves"
         print(json.dumps({"train": train}), flush=True)
         write_summary(out_dir, {"train": train})
 

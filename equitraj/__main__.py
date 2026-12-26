@@ -6,6 +6,7 @@ import sys
 
 COMMANDS = {
     "train": "Train EquiTraj, PlainTraj, or TrajCastBaseline from a YAML config (`equitraj.train`).",
+    "train-ff": "Train the force-field (Verlet) baseline on saved ground-truth forces (`scripts.train_ff`).",
     "demo": "Run a standalone `.pt` release checkpoint without OpenMM or data files (`scripts.demo`).",
     "evaluate": "Run 10^4-step periodic NVE evaluation against HDF5 ground truth (`scripts.evaluate`).",
     "evaluate-molecule": "Run 10^4-step vacuum molecule evaluation (`scripts.evaluate_molecule`).",
@@ -42,6 +43,9 @@ def main(argv=None):
         if cmd == "train":
             from equitraj.train import main as run_cmd
             run_cmd()
+        elif cmd == "train-ff":
+            from scripts.train_ff import main as run_cmd
+            run_cmd(rest)
         elif cmd == "demo":
             from scripts.demo import main as run_cmd
             run_cmd()

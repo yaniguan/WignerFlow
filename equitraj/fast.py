@@ -200,6 +200,9 @@ def load_int8_edge_checkpoint(path, device="cpu"):
     return model.to(device).eval(), restored_ck
 
 
+FAST_HEAD_TYPES = frozenset({"flow", "regression"})
+
+
 class FastRollout:
     """Batch replicas as (R,k,N,3), sharing weights but not neighbour caches.
 
@@ -227,6 +230,15 @@ class FastRollout:
         sliding_spatial_cache=False,
         copy_model=True,
     ):
+        from equitraj.model import EquiTraj  # noqa: PLC0415
+
+        head_type = getattr(model, "head_type", None)
+        if (not isinstance(model, EquiTraj) or head_type not in FAST_HEAD_TYPES
+                or not getattr(model, "supports_fast_rollout", True)):
+            raise ValueError(
+                f"FastRollout supports equivariant EquiTraj models with head_type in {sorted(FAST_HEAD_TYPES)}; "
+                f"got {type(model).__name__} with head_type={head_type!r}"
+            )
         if precision not in {"fp32", "bf16", "fp8", "int8"} or sampling_steps < 1:
             raise ValueError("invalid precision or sampling_steps")
         if sampler not in {"euler", "heun"}:

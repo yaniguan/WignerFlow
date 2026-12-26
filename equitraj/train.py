@@ -532,6 +532,10 @@ def validation_rollout(model, ds, n_starts, n_steps, sampling_steps, device, t_r
             bonds, bond_r0 = inf_bonds, inf_r0
     excl = exclusions_from_bonds(bonds, len(ds.types), max_hops=2) if bonds is not None and len(bonds) > 0 else None
     roll_Bonds = bonds if (bond_checks and bond_r0 is not None) else None
+    is_genfunc = getattr(model, "head_type", None) == "genfunc"
+    if is_genfunc:
+        model.n_solves = 0
+        model.n_not_converged = 0
     out = rollout(model, pos, vel, ds.types, box, ds.masses, n_steps,
                   sampling_steps=sampling_steps, save_every=every, min_dist=min_dist,
                   t_max=3 * t_ref, t_min=eff_t_min, bonds=roll_Bonds, bond_r0=bond_r0,
@@ -543,6 +547,8 @@ def validation_rollout(model, ds, n_starts, n_steps, sampling_steps, device, t_r
                "val_rollout_wall_s": out["wall_s"]}
     if eff_t_min is not None:
         metrics["val_t_min_K"] = float(eff_t_min)
+    if is_genfunc:
+        metrics["val_genfunc_nonconv_frac"] = float(model.n_not_converged / max(1, model.n_solves))
     diag = out["diagnostics"]
     for reason in REASONS:
         metrics[f"val_crash_{reason}"] = float(sum(r == reason for r in diag["crash_reason"]))

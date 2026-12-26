@@ -111,6 +111,9 @@ def main(argv=None):
         ap.error("use either --thermostat_tau_fs or --energy_filter, not both")
     if args.energy_filter == "ff" and args.energy_filter_run is None:
         ap.error("--energy_filter ff needs --energy_filter_run")
+    if args.rotation_filter and (args.fast or args.precision != "fp32"):
+        # FastRollout caches per-frame spatial features, which a new random frame every step invalidates
+        ap.error("--rotation_filter cannot be combined with --fast or reduced precision")
     tag = "eval" if args.thermostat_tau_fs <= 0 else f"eval_csvr{int(args.thermostat_tau_fs)}"
     if args.energy_filter != "none":
         tag = f"eval_efilter_{args.energy_filter}"
@@ -127,6 +130,17 @@ def main(argv=None):
     is_ff = cfg.get("kind") == "ff"
     deterministic = is_ff or getattr(model, "deterministic", model.head_type == "regression")
     seeds = 1 if deterministic else args.seeds  # the regression head gives the same rollout for every seed
+    # FastRollout only supports equivariant EquiTraj flow / regression heads (not force fields, the genfunc
+    # head or the plain baseline)
+    fast_ok = (isinstance(model, EquiTraj) and getattr(model, "head_type", "flow") in {"flow", "regression"}
+               and getattr(model, "supports_fast_rollout", True))
+    if not fast_ok and (args.fast or args.precision != "fp32"):
+        head = "forcefield" if is_ff else getattr(model, "head_type", None)
+        ap.error(f"--fast and reduced --precision need an equivariant EquiTraj model with a flow or regression head; "
+                 f"this checkpoint is {type(model).__name__} with head {head!r}")
+    use_fast = fast_ok and (args.precision != "fp32" or args.fast or (device.type == "cuda" and not args.no_fast))
+    if args.rotation_filter:
+        use_fast = False
 
     # ---- ground-truth reference at the model stride, from the test trajectories ----
     gt_x = [np.asarray(p[::f]) for p in ds.pos]  # each (T, N, 3), frames dt apart
@@ -190,12 +204,6 @@ def main(argv=None):
                              t_max=t_max, t_min=t_min, min_dist=min_dist)
     else:
         predictor = None
-        use_fast = (args.precision != "fp32") or args.fast or (device.type == "cuda" and not args.no_fast)
-        if args.rotation_filter and use_fast:
-            # FastRollout caches per-frame spatial features, which a new random frame every step invalidates
-            if args.precision != "fp32" or args.fast:
-                ap.error("--rotation_filter cannot be combined with --fast or reduced precision")
-            use_fast = False
         if use_fast:
             from equitraj.fast import FastRollout
 
@@ -233,6 +241,7 @@ def main(argv=None):
          "head": "forcefield+verlet" if is_ff else model.head_type, "target": "-" if is_ff else model.target,
          "stride_fs": dt, "steps": args.steps, "sampling_steps": int(args.sampling_steps),
          "requested_precision": args.precision, "effective_precision": eff_precision,
+         "fast_rollout": bool(use_fast),
          "n_rollouts": n_roll,
          "seeds_per_start": seeds, "thermostat_tau_fs": args.thermostat_tau_fs,
          "thermostat_target_K": t_target, "thermostat_target_source": t_target_source, "T_ground_truth_K": t_gt,
@@ -248,7 +257,10 @@ def main(argv=None):
              "U_ref": "exact LJ argon (equitraj/energy.py)" if args.energy_filter == "lj"
              else f"learned energy {args.energy_filter_run}/{args.energy_filter_ckpt}",
              "fallback_steps_per_rollout": out["energy_filter"]["fallback_steps"],
-             "fallback_frac": float(np.sum(out["energy_filter"]["fallback_steps"]) / max(1, n_roll * out["steps_done"])),
+             "fallback_frac": float(
+                 np.sum(out["energy_filter"]["fallback_steps"])
+                 / max(1, int(np.sum(np.where(ok, out["steps_done"], np.minimum(crash, out["steps_done"])))))
+             ),
              "note": "switch S7: COM-free velocities rescaled after every step so that U_ref + K = H(0); "
                      "a diagnostic that needs U_ref, not a force-field-free rollout"},
          "command": [os.path.basename(sys.executable), *(sys.argv if argv is None else ["scripts/evaluate.py", *argv])]}
@@ -354,8 +366,22 @@ def main(argv=None):
         plots.line_plot(os.path.join(out_dir, "figs", "short_error.png"), [("model", np.arange(1, len(err) + 1), err)],
                         "rollout step", "RMSD to ground truth (Å)", "Short-range error")
 
+    # ---- speed ----
+    wall_s = max(float(out["wall_s"]), 1e-9)
+    steps_done = max(int(out["steps_done"]), 1)
+    m["speed"] = {"wall_s": out["wall_s"], "s_per_step_batch": out["wall_s"] / steps_done,
+                  "ns_per_day_per_rollout": out["steps_done"] * dt * 1e-6 / wall_s * 86400,
+                  "ns_per_day_all_rollouts": n_roll * out["steps_done"] * dt * 1e-6 / wall_s * 86400,
+                  "device": torch.cuda.get_device_name(0) if device.type == "cuda" else str(device)}
+
+    not_applicable = v0_not_applicable_reason(args.steps, n_roll, args.thermostat_tau_fs,
+                                              None if args.energy_filter == "none" else args.energy_filter,
+                                              rotation_filter=args.rotation_filter)
     if not ok.any():
         m["note"] = "every rollout crashed; structural and dynamical metrics skipped"
+        m["v0_criteria"] = V0_CRITERIA
+        m["v0_checks"] = {"no_crash": False}
+        m["v0_verdict"] = {"no_crash": False, "all_pass": False} if not_applicable is None else not_applicable
         json.dump(m, open(os.path.join(out_dir, "metrics.json"), "w"), indent=2)
         print(json.dumps(m, indent=2))
         return
@@ -484,14 +510,6 @@ def main(argv=None):
         ),
     }
 
-    # ---- speed ----
-    wall_s = max(float(out["wall_s"]), 1e-9)
-    steps_done = max(int(out["steps_done"]), 1)
-    m["speed"] = {"wall_s": out["wall_s"], "s_per_step_batch": out["wall_s"] / steps_done,
-                  "ns_per_day_per_rollout": out["steps_done"] * dt * 1e-6 / wall_s * 86400,
-                  "ns_per_day_all_rollouts": n_roll * out["steps_done"] * dt * 1e-6 / wall_s * 86400,
-                  "device": torch.cuda.get_device_name(0) if device.type == "cuda" else str(device)}
-
     # ---- v0 verdict ----
     verdict = {
         "no_crash": bool(ok.all()),
@@ -507,8 +525,6 @@ def main(argv=None):
     # the per-criterion checks are always kept; the pass/fail verdict only applies to the full
     # model-only protocol (>= 15 rollouts x 10^4 steps, no thermostat), see equitraj/verdict.py
     m["v0_checks"] = verdict
-    not_applicable = v0_not_applicable_reason(args.steps, n_roll, args.thermostat_tau_fs,
-                                              None if args.energy_filter == "none" else args.energy_filter)
     m["v0_verdict"] = verdict if not_applicable is None else not_applicable
     with open(os.path.join(out_dir, "metrics.json"), "w") as fh:
         json.dump(m, fh, indent=2)
