@@ -53,4 +53,4 @@ The new `B_S3a_seed1/eval_step10000_cpu_3x1000_r109/metrics.json` stores `min_di
 
 A 15 x 10000 GPU row takes about 5730-5900 s, roughly 1.6 h. The 15 remaining rows include mostly 15-rollout GPU rows, so finishing them serially takes on the order of a day on one A6000.
 
-Profiling: a short probe on `B_S3a_seed3/eval` measured 1.27 s per step, peak allocated 4331 MiB and peak reserved 4664 MiB, with GPU utilization near 100% during the probe window. Running two evaluations at once on the same GPU slowed the step from 1.87 s to a combined rate that was about 15% slower per evaluation, so rows run one at a time. Nsight Systems timelines are not included yet and will be added separately.
+Profiling: a short probe on `B_S3a_seed3/eval` measured 1.27 s per step, peak allocated 4331 MiB and peak reserved 4664 MiB, with GPU utilization near 100% during the probe window. Nsight Systems timelines are not included yet and will be added separately.
