@@ -1,0 +1,16 @@
+Processing [/home/ubuntu/lambda-p1/outputs/nsys/b1/b1.sqlite] with [/home/ubuntu/nsight-tools/opt/nvidia/nsight-systems-cli/2026.6.1/target-linux-x64/reports/nvtx_sum.py]... 
+
+ ** NVTX Range Summary (nvtx_sum):
+
+ Time (%)  Total Time (ns)  Instances    Avg (ns)      Med (ns)     Min (ns)    Max (ns)   StdDev (ns)   Style                           Range                         
+ --------  ---------------  ---------  ------------  ------------  ----------  ----------  -----------  -------  ------------------------------------------------------
+     50.1       6782286384          1  6782286384.0  6782286384.0  6782286384  6782286384          0.0  PushPop  :B1 WignerFlow B_S3a_seed3 evaluation: 5 rollout steps
+     12.1       1632986777          1  1632986777.0  1632986777.0  1632986777  1632986777          0.0  PushPop  :B1 rollout step 1                                    
+      9.5       1289543796          1  1289543796.0  1289543796.0  1289543796  1289543796          0.0  PushPop  :B1 rollout step 2                                    
+      9.4       1275481399          1  1275481399.0  1275481399.0  1275481399  1275481399          0.0  PushPop  :B1 rollout step 5                                    
+      9.4       1269936830          1  1269936830.0  1269936830.0  1269936830  1269936830          0.0  PushPop  :B1 rollout step 3                                    
+      9.3       1265599361          1  1265599361.0  1265599361.0  1265599361  1265599361          0.0  PushPop  :B1 rollout step 4                                    
+      0.1         16598335         81      204917.7      191360.0      157150      949279      86991.8  PushPop  CCCL:cub::DeviceSelect::Flagged                       
+      0.1         16288195         81      201088.8      199090.0       80230      428080      41730.5  PushPop  CCCL:cub::DeviceReduce::Sum                           
+      0.0           652600          3      217533.3      220520.0      207020      225060       9383.5  PushPop  CCCL:cub::DeviceScan::InclusiveScan                   
+
