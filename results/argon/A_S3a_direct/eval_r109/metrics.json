@@ -1,0 +1,127 @@
+{
+  "run": "results/argon/A_S3a_direct",
+  "checkpoint": "best.pt",
+  "checkpoint_sha256": "dd6c53bde6c49701db6bdae38dc829c81b056c4dd82eb4f377d7aae0debf5106",
+  "attention_version": "v0",
+  "data_dir": "data/argon",
+  "split": "test",
+  "train_step": 6000,
+  "head": "regression",
+  "target": "direct",
+  "stride_fs": 50.0,
+  "steps": 10000,
+  "sampling_steps": 10,
+  "requested_precision": "fp32",
+  "effective_precision": "fp32",
+  "fast_rollout": true,
+  "n_rollouts": 3,
+  "seeds_per_start": 1,
+  "thermostat_tau_fs": 0.0,
+  "thermostat_target_K": null,
+  "thermostat_target_source": null,
+  "T_ground_truth_K": 94.90594155226377,
+  "rotation_filter": false,
+  "genfunc": null,
+  "energy_filter": null,
+  "command": [
+    "python",
+    "scripts/evaluate.py",
+    "--run",
+    "results/argon/A_S3a_direct",
+    "--ckpt",
+    "best.pt",
+    "--steps",
+    "10000",
+    "--starts",
+    "3",
+    "--seeds",
+    "1",
+    "--sampling_steps",
+    "10",
+    "--out",
+    "results/argon/A_S3a_direct/eval_r109",
+    "--device",
+    "cuda",
+    "--attention-version",
+    "v0"
+  ],
+  "stability": {
+    "crashed": 3,
+    "crash_reasons": {
+      "nan": 0,
+      "overlap": 0,
+      "temperature": 0,
+      "frozen": 3,
+      "bond": 0
+    },
+    "crash_reason_per_rollout": [
+      "frozen",
+      "frozen",
+      "frozen"
+    ],
+    "t_min_K": 31.63531385075459,
+    "t_max_K": 284.7178246567913,
+    "min_dist_A": 2.35286021232605,
+    "min_dist_rule": "0.75 x data contact distance",
+    "min_pair_distance_per_rollout": [
+      3.1349676923494414,
+      3.063168840408627,
+      3.1471744057116386
+    ],
+    "steps_before_crash": [
+      1640,
+      1530,
+      1600
+    ],
+    "median_steps_before_crash": 1600.0
+  },
+  "data_config": {
+    "constraint_tol": 1e-08,
+    "dt_fs": 5.0,
+    "equil_ps": 200,
+    "force_every": 10,
+    "friction_per_ps": 1.0,
+    "n_traj": 10,
+    "out_dir": "data/argon",
+    "platform": "CPU",
+    "precision": "mixed",
+    "production_ps": 500,
+    "save_every": 1,
+    "seed0": 1000,
+    "split": {
+      "test": [
+        8,
+        9
+      ],
+      "train": [],
+      "val": []
+    },
+    "system": "argon",
+    "temperature_K": 94.4
+  },
+  "short_range_rmsd_A": {
+    "step_1": 0.0007437703316099942,
+    "step_10": 0.021411290392279625,
+    "step_20": 0.0648672804236412
+  },
+  "speed": {
+    "wall_s": 89.77940845489502,
+    "s_per_step_batch": 0.054743541740789645,
+    "ns_per_day_per_rollout": 78.91341814264,
+    "ns_per_day_all_rollouts": 236.74025442792,
+    "device": "NVIDIA RTX A6000"
+  },
+  "note": "every rollout crashed; structural and dynamical metrics skipped",
+  "v0_criteria": {
+    "no_crash": "all rollouts reach the full number of steps",
+    "temperature_rel_err": 0.05,
+    "rdf_peak_pos_err_A": 0.05,
+    "rdf_peak_height_rel_err": 0.1,
+    "vacf_first_zero_rel_err": 0.1,
+    "diffusion_rel_err": 0.2
+  },
+  "v0_checks": {
+    "no_crash": false
+  },
+  "v0_verdict": "not applicable (short run)"
+}
