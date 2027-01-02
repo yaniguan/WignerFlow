@@ -1,0 +1,261 @@
+{
+  "run": null,
+  "checkpoint": "argon_teacher_10to4.pt",
+  "checkpoint_sha256": "343191511ce086474a4f1d5f8ae8b9e11d514390d30e48495e9f91928a8b4ea3",
+  "attention_version": "v0",
+  "data_dir": "data/argon",
+  "split": "test",
+  "train_step": 10000,
+  "head": "flow",
+  "target": "residual",
+  "stride_fs": 50.0,
+  "steps": 10000,
+  "sampling_steps": 4,
+  "requested_precision": "fp32",
+  "effective_precision": "fp32",
+  "fast_rollout": true,
+  "n_rollouts": 15,
+  "seeds_per_start": 5,
+  "thermostat_tau_fs": 0.0,
+  "thermostat_target_K": null,
+  "thermostat_target_source": null,
+  "T_ground_truth_K": 94.90594155226377,
+  "rotation_filter": false,
+  "genfunc": null,
+  "energy_filter": null,
+  "command": [
+    "python",
+    "scripts/evaluate.py",
+    "--ckpt",
+    "argon_teacher_10to4.pt",
+    "--data_dir",
+    "data/argon",
+    "--sampling_steps",
+    "4",
+    "--precision",
+    "fp32",
+    "--steps",
+    "10000",
+    "--seeds",
+    "5",
+    "--starts",
+    "3",
+    "--split",
+    "test",
+    "--device",
+    "cuda",
+    "--out",
+    "results/argon/distill_10to4_teacher/eval_r109"
+  ],
+  "stability": {
+    "crashed": 0,
+    "crash_reasons": {
+      "nan": 0,
+      "overlap": 0,
+      "temperature": 0,
+      "frozen": 0,
+      "bond": 0
+    },
+    "crash_reason_per_rollout": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "t_min_K": 31.63531385075459,
+    "t_max_K": 284.7178246567913,
+    "min_dist_A": 2.35286021232605,
+    "min_dist_rule": "0.75 x data contact distance",
+    "min_pair_distance_per_rollout": [
+      3.079513038918282,
+      3.0802920181739846,
+      2.9895825867078156,
+      3.09382678067028,
+      3.0583899721113275,
+      3.054204417035267,
+      3.1110476136397587,
+      3.0281513549137777,
+      3.059048545176079,
+      3.064754160415469,
+      3.0897052763137682,
+      3.1047860598143213,
+      3.096025221712472,
+      3.0817686092230545,
+      3.0638866640914246
+    ],
+    "steps_before_crash": [
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000
+    ],
+    "median_steps_before_crash": 10000.0
+  },
+  "temperature": {
+    "T_model_second_half_K": 77.11802215023906,
+    "rel_err": 0.1874268260879018,
+    "T_end_per_rollout": [
+      79.46958926045909,
+      75.9576289126519,
+      75.75319214687339,
+      81.27792935944373,
+      76.83906409426967,
+      79.46179743158856,
+      75.15805527462942,
+      81.62460064535941,
+      79.02055702041604,
+      74.7414574426892,
+      76.99547091745222,
+      70.19970998757303,
+      80.73060934761972,
+      75.79919423443998,
+      80.12501318966453
+    ]
+  },
+  "data_config": {
+    "constraint_tol": 1e-08,
+    "dt_fs": 5.0,
+    "equil_ps": 200,
+    "force_every": 10,
+    "friction_per_ps": 1.0,
+    "n_traj": 10,
+    "out_dir": "data/argon",
+    "platform": "CPU",
+    "precision": "mixed",
+    "production_ps": 500,
+    "save_every": 1,
+    "seed0": 1000,
+    "split": {
+      "test": [
+        8,
+        9
+      ],
+      "train": [],
+      "val": []
+    },
+    "system": "argon",
+    "temperature_K": 94.4
+  },
+  "energy": {
+    "U_gt_per_atom": -5.362873017681727,
+    "K_gt_per_atom": 1.179636910062257,
+    "H_gt_per_atom": -4.18323610761947,
+    "U_model_minus_gt_per_atom": -0.1581178137239876,
+    "K_model_minus_gt_per_atom": -0.22075504502912435,
+    "H_model_minus_gt_per_atom": -0.3788728587531116,
+    "H_drift_kJ_mol_ns_dof_mean": -0.09068259100174016,
+    "H_drift_kJ_mol_ns_dof_abs_max": 0.10015257795931462,
+    "H_max_excursion_per_atom": 0.4163747802063602,
+    "note": "H = U_ref(x) + K(v) evaluated on rollout frames with the ground-truth LJ force field"
+  },
+  "short_range_rmsd_A": {
+    "step_1": 0.0010383360786363482,
+    "step_10": 0.0202900692820549,
+    "step_20": 0.059553854167461395
+  },
+  "speed": {
+    "wall_s": 3115.6396589279175,
+    "s_per_step_batch": 0.3115639658927917,
+    "ns_per_day_per_rollout": 13.865531553435483,
+    "ns_per_day_all_rollouts": 207.9829733015322,
+    "device": "NVIDIA RTX A6000"
+  },
+  "rdf": {
+    "l1": 0.23774015337905768,
+    "peak_pos_model_A": 3.7201587104895917,
+    "peak_pos_gt_A": 3.681873645586763,
+    "peak_pos_err_A": 0.03828506490282857,
+    "peak_height_model": 3.00026003134451,
+    "peak_height_gt": 2.888647583758511,
+    "peak_height_rel_err": 0.03863830541792034
+  },
+  "vacf": {
+    "first_zero_model_fs": 311.18267261324445,
+    "first_zero_gt_fs": 307.44261867962945,
+    "first_zero_rel_err": 0.012165047089689034,
+    "vdos_peak_model_cm1": 25.017307139861405,
+    "vdos_peak_gt_cm1": 25.017307139861405,
+    "nyquist_cm1": 333.5640951981521,
+    "note": "both sampled every 50.0 fs, so frequencies above 334 cm^-1 are not resolved"
+  },
+  "diffusion": {
+    "D_model_cm2_s": 1.609246242787743e-05,
+    "D_gt_cm2_s": 2.2192047336389074e-05,
+    "rel_err": 0.27485453757616773,
+    "fit_range_fs": [
+      5000.0,
+      20000.0
+    ]
+  },
+  "kinematics": {
+    "stride_fs": 50.0,
+    "vacf_integration_horizon_fs": 1950.0,
+    "model": {
+      "trapezoid_residual": 0.01916413879781591,
+      "velocity_temperature_K": 77.11802215023906,
+      "displacement_temperature_K": 76.23098148802731,
+      "temperature_rel_gap": 0.011636222502934225,
+      "green_kubo_D_cm2_s": 1.659336865164064e-05,
+      "einstein_D_cm2_s": 1.609246242787743e-05,
+      "green_kubo_vs_einstein_rel_diff": 0.03112676049474404
+    },
+    "ground_truth": {
+      "trapezoid_residual": 0.021080291527749928,
+      "velocity_temperature_K": 94.91276511793572,
+      "displacement_temperature_K": 93.86357266168375,
+      "temperature_rel_gap": 0.011177844892327073,
+      "green_kubo_D_cm2_s": 2.279931067662841e-05,
+      "einstein_D_cm2_s": 2.2192047336389074e-05,
+      "green_kubo_vs_einstein_rel_diff": 0.027364007071289137
+    },
+    "note": "Report-only position-velocity consistency check at the model stride (not part of v0_verdict); compare model values against ground_truth at the same stride."
+  },
+  "v0_criteria": {
+    "no_crash": "all rollouts reach the full number of steps",
+    "temperature_rel_err": 0.05,
+    "rdf_peak_pos_err_A": 0.05,
+    "rdf_peak_height_rel_err": 0.1,
+    "vacf_first_zero_rel_err": 0.1,
+    "diffusion_rel_err": 0.2
+  },
+  "v0_checks": {
+    "no_crash": true,
+    "temperature": false,
+    "rdf_peak_position": true,
+    "rdf_peak_height": true,
+    "vacf_first_zero": true,
+    "diffusion": false,
+    "all_pass": false
+  },
+  "v0_verdict": {
+    "no_crash": true,
+    "temperature": false,
+    "rdf_peak_position": true,
+    "rdf_peak_height": true,
+    "vacf_first_zero": true,
+    "diffusion": false,
+    "all_pass": false
+  }
+}
