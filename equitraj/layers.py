@@ -182,11 +182,10 @@ class EquivariantLinear(nn.Module):
         wdtype = torch.float64 if x.dtype == torch.float64 else torch.float32
         with torch.autocast(device_type=x.device.type, enabled=False):
             xw = x.to(wdtype)
-            out = []
-            for l in range(self.lmax + 1):
+            out = [xw[:, 0:1, :] @ self.weights[0].to(wdtype) + self.bias.to(wdtype)]
+            for l in range(1, self.lmax + 1):
                 out.append(xw[:, l * l:(l + 1) ** 2, :] @ self.weights[l].to(wdtype))
             out = torch.cat(out, dim=1)
-            out[:, 0, :] = out[:, 0, :] + self.bias.to(wdtype)
         return out.to(x.dtype) if x.dtype == torch.float64 else out
 
 
@@ -276,32 +275,48 @@ class SO2Linear(nn.Module):
             self.w1.append(nn.Linear(n_l * c_in, n_l * c_out, bias=False))
             if not parity:
                 self.w2.append(nn.Linear(n_l * c_in, n_l * c_out, bias=False))
-        # index lists into the S axis
+        # index lists into the S axis (kept as Python lists for inspection; device-resident
+        # non-persistent permutation buffers below avoid per-call HtoD copies and CUDA stream syncs)
         self.idx_m0 = [so3.index(l, 0) for l in range(lmax + 1)]
         self.idx_plus = [[so3.index(l, m) for l in range(m, lmax + 1)] for m in range(1, lmax + 1)]
         self.idx_minus = [[so3.index(l, -m) for l in range(m, lmax + 1)] for m in range(1, lmax + 1)]
+        perm = list(self.idx_m0)
+        self._m_offsets = []
+        offset = len(self.idx_m0)
+        for k in range(lmax):
+            n_l = len(self.idx_plus[k])
+            self._m_offsets.append((offset, n_l))
+            perm.extend(self.idx_plus[k])
+            perm.extend(self.idx_minus[k])
+            offset += 2 * n_l
+        inv_perm = [0] * len(perm)
+        for dst_i, src_i in enumerate(perm):
+            inv_perm[src_i] = dst_i
+        self.register_buffer("_perm_in", torch.tensor(perm, dtype=torch.long), persistent=False)
+        self.register_buffer("_perm_out", torch.tensor(inv_perm, dtype=torch.long), persistent=False)
 
     def forward(self, x):
         e = x.shape[0]
         c_in = x.shape[-1]
-        out = x.new_zeros(e, so3.n_components(self.lmax), self.c_out)
-        out[:, self.idx_m0, :] = self.lin_m0(
-            x[:, self.idx_m0, :].reshape(e, len(self.idx_m0) * c_in)
-        ).view(e, len(self.idx_m0), self.c_out).to(out.dtype)
-        for k in range(self.lmax):
-            n_l = len(self.idx_plus[k])
-            xp = x[:, self.idx_plus[k], :].reshape(e, n_l * c_in)
-            xm = x[:, self.idx_minus[k], :].reshape(e, n_l * c_in)
+        n_m0 = len(self.idx_m0)
+        # Single gather puts m=0 and each (+m, -m) pair into contiguous slices with zero HtoD syncs.
+        xp = x.index_select(1, self._perm_in)
+        parts = [
+            self.lin_m0(xp[:, :n_m0, :].reshape(e, n_m0 * c_in)).view(e, n_m0, self.c_out).to(x.dtype)
+        ]
+        for k, (start, n_l) in enumerate(self._m_offsets):
             if self.parity:
-                # Batch +m and -m into a single GEMM when W2 = 0.
-                ypm = self.w1[k](torch.stack([xp, xm], dim=1))
-                yp, ym = ypm[:, 0], ypm[:, 1]
+                # +m and -m are adjacent in _perm_in: zero-copy view batches both into one GEMM.
+                xpm = xp[:, start:start + 2 * n_l, :].reshape(e, 2, n_l * c_in)
+                parts.append(self.w1[k](xpm).view(e, 2 * n_l, self.c_out).to(x.dtype))
             else:
-                yp = self.w1[k](xp) - self.w2[k](xm)
-                ym = self.w1[k](xm) + self.w2[k](xp)
-            out[:, self.idx_plus[k], :] = yp.view(e, n_l, self.c_out).to(out.dtype)
-            out[:, self.idx_minus[k], :] = ym.view(e, n_l, self.c_out).to(out.dtype)
-        return out
+                x_p = xp[:, start:start + n_l, :].reshape(e, n_l * c_in)
+                x_m = xp[:, start + n_l:start + 2 * n_l, :].reshape(e, n_l * c_in)
+                yp = self.w1[k](x_p) - self.w2[k](x_m)
+                ym = self.w1[k](x_m) + self.w2[k](x_p)
+                parts.append(yp.view(e, n_l, self.c_out).to(x.dtype))
+                parts.append(ym.view(e, n_l, self.c_out).to(x.dtype))
+        return torch.cat(parts, dim=1).index_select(1, self._perm_out)
 
 
 def per_l_scale(x, scale, lmax):

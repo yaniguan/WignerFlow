@@ -249,6 +249,8 @@ class VerletSkinNeighborList:
 
         self.reference: torch.Tensor | None = None
         self._box_cache: CachedBox | None = None
+        self._last_box_ref: torch.Tensor | None = None
+        self._last_box_ver: int = -1
         self._eff_skin: float = self.r_skin
         self.cand_src: torch.Tensor | None = None
         self.cand_dst: torch.Tensor | None = None
@@ -272,6 +274,8 @@ class VerletSkinNeighborList:
         """Invalidate cached reference coordinates and candidate pair list."""
         self.reference = None
         self._box_cache = None
+        self._last_box_ref = None
+        self._last_box_ver = -1
         self.cand_src = None
         self.cand_dst = None
         self.age = 0
@@ -288,14 +292,29 @@ class VerletSkinNeighborList:
         )
         box_changed = False
         if box is not None:
-            if self._box_cache is None or not torch.equal(box, self._box_cache.raw_box):
-                self._box_cache = CachedBox(box, self.r_cutoff)
-                self._eff_skin = self._box_cache.effective_skin(self.r_cutoff, self.r_skin)
-                box_changed = True
+            same_box_ref = (
+                self._box_cache is not None
+                and not box.is_inference()
+                and self._last_box_ref is box
+                and box._version == self._last_box_ver
+            )
+            if not same_box_ref:
+                if self._box_cache is None or not torch.equal(box, self._box_cache.raw_box):
+                    self._box_cache = CachedBox(box, self.r_cutoff)
+                    self._eff_skin = self._box_cache.effective_skin(self.r_cutoff, self.r_skin)
+                    box_changed = True
+                if not box.is_inference():
+                    self._last_box_ref = box
+                    self._last_box_ver = box._version
+                else:
+                    self._last_box_ref = None
+                    self._last_box_ver = -1
         else:
             if self._box_cache is not None:
                 self._box_cache = None
                 box_changed = True
+            self._last_box_ref = None
+            self._last_box_ver = -1
             self._eff_skin = self.r_skin
 
         if struct_changed or box_changed:
@@ -395,6 +414,8 @@ class BatchedVerletSkinNeighborList:
 
         self.reference: torch.Tensor | None = None  # (B, N, 3)
         self._box_cache: CachedBatchBox | None = None
+        self._last_box_ref: torch.Tensor | None = None
+        self._last_box_ver: int = -1
         self._eff_skins: torch.Tensor | None = None  # (B,)
         self._ages: torch.Tensor | None = None  # (B,) long
 
@@ -421,6 +442,8 @@ class BatchedVerletSkinNeighborList:
     def reset(self) -> None:
         self.reference = None
         self._box_cache = None
+        self._last_box_ref = None
+        self._last_box_ver = -1
         self._eff_skins = None
         self._ages = None
         self._per_src = []
@@ -505,19 +528,34 @@ class BatchedVerletSkinNeighborList:
         )
         box_changed = False
         if box_norm is not None:
-            if (
-                self._box_cache is None
-                or self._box_cache.raw_box.shape != box_norm.shape
-                or not torch.equal(box_norm, self._box_cache.raw_box)
-            ):
-                self._box_cache = CachedBatchBox(box_norm, self.r_cutoff)
-                skins = self._box_cache.effective_skins(self.r_cutoff, self.r_skin)
-                self._eff_skins = torch.tensor(skins, dtype=pos_det.dtype, device=device)
-                box_changed = True
+            same_box_ref = (
+                self._box_cache is not None
+                and not box_norm.is_inference()
+                and self._last_box_ref is box_norm
+                and box_norm._version == self._last_box_ver
+            )
+            if not same_box_ref:
+                if (
+                    self._box_cache is None
+                    or self._box_cache.raw_box.shape != box_norm.shape
+                    or not torch.equal(box_norm, self._box_cache.raw_box)
+                ):
+                    self._box_cache = CachedBatchBox(box_norm, self.r_cutoff)
+                    skins = self._box_cache.effective_skins(self.r_cutoff, self.r_skin)
+                    self._eff_skins = torch.tensor(skins, dtype=pos_det.dtype, device=device)
+                    box_changed = True
+                if not box_norm.is_inference():
+                    self._last_box_ref = box_norm
+                    self._last_box_ver = box_norm._version
+                else:
+                    self._last_box_ref = None
+                    self._last_box_ver = -1
         else:
             if self._box_cache is not None:
                 self._box_cache = None
                 box_changed = True
+            self._last_box_ref = None
+            self._last_box_ver = -1
             if self._eff_skins is None or self._eff_skins.shape != (b,) or self._eff_skins.device != device:
                 self._eff_skins = torch.full((b,), self.r_skin, dtype=pos_det.dtype, device=device)
 

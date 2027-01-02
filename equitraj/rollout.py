@@ -122,17 +122,47 @@ def rollout(model, pos, vel, types, box, masses, n_steps, sampling_steps=10, sav
             h0 = efilter_fn(x[:, -1], box).double() + kinetic(v[:, -1], masses)
         h0 = torch.as_tensor(h0, dtype=torch.float64, device=device).reshape(b)
         fallback = torch.zeros(b, dtype=torch.long, device=device)
+    from equitraj.fast import FastRollout
+
+    trusted_fast = (
+        isinstance(predictor, FastRollout)
+        and getattr(predictor.predict, "__func__", None) is FastRollout.predict
+        and predictor.sliding_spatial_cache
+    )
+    if trusted_fast:
+        predictor.reset_caches()
+
+    n_atoms = x.shape[2]
+    n_saved_max = (step_offset + n_steps) // save_every - step_offset // save_every
+    saved_x = torch.empty((n_saved_max, b, n_atoms, 3), dtype=torch.float32, device="cpu") if n_saved_max > 0 else None
+    saved_v = torch.empty((n_saved_max, b, n_atoms, 3), dtype=v.dtype, device="cpu") if n_saved_max > 0 else None
+    save_idx = 0
+    stage_cuda = device.type == "cuda" and n_saved_max > 0
+    chunk_size = min(n_saved_max, max(int(check_every), 16)) if stage_cuda else 0
+    gpu_x = torch.empty((chunk_size, b, n_atoms, 3), dtype=torch.float32, device=device) if stage_cuda else None
+    gpu_v = torch.empty((chunk_size, b, n_atoms, 3), dtype=v.dtype, device=device) if stage_cuda else None
+    buf_idx = 0
+
+    def _flush_saved():
+        nonlocal save_idx, buf_idx
+        if buf_idx > 0:
+            saved_x[save_idx:save_idx + buf_idx].copy_(gpu_x[:buf_idx])
+            saved_v[save_idx:save_idx + buf_idx].copy_(gpu_v[:buf_idx])
+            save_idx += buf_idx
+            buf_idx = 0
+
+    x_f32 = x.float()
     crash = torch.full((b,), -1, dtype=torch.long, device=device)
-    saved_x, saved_v = [], []
     t0 = time.time()
     for step in range(1, n_steps + 1):
         global_step = step_offset + step
+        pred_kw = {"_trusted_slide": True} if trusted_fast else {}
         if (generator is not None and getattr(base_model, "head_type", None) == "flow"
                 and hasattr(base_model, "com_free_noise")):
             noise = base_model.com_free_noise(b, types, masses, generator=generator, like=v)
-            dx, v_new = predictor.predict(x.float(), v, types, box, masses, noise=noise, n_steps=sampling_steps)
+            dx, v_new = predictor.predict(x_f32, v, types, box, masses, noise=noise, n_steps=sampling_steps, **pred_kw)
         else:
-            dx, v_new = predictor.predict(x.float(), v, types, box, masses, n_steps=sampling_steps)
+            dx, v_new = predictor.predict(x_f32, v, types, box, masses, n_steps=sampling_steps, **pred_kw)
         if thermostat is not None:
             dof_eff = max(3 * v_new.shape[1] - 3 - n_constraints, 1)
             if thermostat.get("kind") == "energy_rescale":
@@ -155,24 +185,35 @@ def rollout(model, pos, vel, types, box, masses, n_steps, sampling_steps=10, sav
         if conserve_energy:
             u_now = energy_fn(x_new.float(), box)
             v_new, _ = energy_rescale(v_new, masses, u_current=u_now, e_target=e_target)
+        x_new_f32 = x_new.float()
         x = torch.cat([x[:, 1:], x_new[:, None]], dim=1)
+        x_f32 = torch.cat([x_f32[:, 1:], x_new_f32[:, None]], dim=1)
         v = torch.cat([v[:, 1:], v_new[:, None]], dim=1)
         if global_step % save_every == 0:
-            saved_x.append(x_new.float().cpu())
-            saved_v.append(v_new.cpu())
+            if stage_cuda:
+                gpu_x[buf_idx].copy_(x_new_f32)
+                gpu_v[buf_idx].copy_(v_new)
+                buf_idx += 1
+                if buf_idx == chunk_size:
+                    _flush_saved()
+            else:
+                saved_x[save_idx].copy_(x_new_f32)
+                saved_v[save_idx].copy_(v_new)
+                save_idx += 1
         if global_step % check_every == 0 or (check_on_last and step == n_steps):
             bad = monitor.check(global_step, x_new, v_new)
             crash = torch.where((crash < 0) & bad, torch.full_like(crash, global_step), crash)
             if (crash >= 0).all():
                 break
+    _flush_saved()
     if device.type == "cuda":
         torch.cuda.synchronize()
     diagnostics = monitor.diagnostics()
     if constraint_projector is not None:
         diagnostics["constraint_projection"] = projection_diagnostics
     out = {
-        "positions": torch.stack(saved_x) if saved_x else None,
-        "velocities": torch.stack(saved_v) if saved_v else None,
+        "positions": saved_x[:save_idx] if save_idx > 0 else None,
+        "velocities": saved_v[:save_idx] if save_idx > 0 else None,
         "crash_step": crash.cpu(),
         "steps_done": step,
         "wall_s": time.time() - t0,

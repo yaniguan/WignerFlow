@@ -252,8 +252,8 @@ def cmd_bench(args):
                     lambda: model.predict(pos, vel, types, box, masses, n_steps=args.sampling_steps),  # noqa: B023
                     reps=reps, warmup=warmup, batch=batch, device=device, path="eager",
                 )
-                if args.fast and isinstance(model, EquiTraj):
-                    fast_pred = FastRollout(model, precision="fp32", compile_model=False)
+                if args.fast and isinstance(model, EquiTraj) and getattr(model, "supports_fast_rollout", True):
+                    fast_pred = FastRollout(model, precision="fp32", compile=False)
                     row["latency_fast"] = _timed(
                         lambda: fast_pred.predict(pos, vel, types, box, masses, n_steps=args.sampling_steps),  # noqa: B023
                         reps=reps, warmup=warmup, batch=batch, device=device, path="fast",
