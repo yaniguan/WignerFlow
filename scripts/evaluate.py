@@ -47,7 +47,7 @@ V0_CRITERIA = {  # argon, model only (no thermostat)
 }
 
 
-from equitraj.evaluation import first_zero, load_model
+from equitraj.evaluation import dataset_file_sha256, first_zero, load_model
 
 
 
@@ -79,6 +79,10 @@ def main(argv=None):
                     help="use FastRollout (Verlet + precomputed SH/Wigner + sliding spatial cache) even on CPU fp32")
     ap.add_argument("--no_fast", action="store_true",
                     help="disable default FastRollout acceleration on CUDA fp32")
+    ap.add_argument("--compile", action="store_true",
+                    help="enable torch.compile inside FastRollout (CUDA/CPU fp32/bf16 speedup, issue #138)")
+    ap.add_argument("--no_prior", action="store_true",
+                    help="disable the model's inference-time repulsion prior during evaluation (issue #135)")
     ap.add_argument("--thermostat_tau_fs", type=float, default=0.0, help=">0: CSVR switch S6 (reported separately)")
     ap.add_argument("--thermostat_K", type=float, default=None,
                     help="CSVR target temperature (default: temperature_K of the data config, else the test-set T)")
@@ -125,6 +129,9 @@ def main(argv=None):
 
     model, cfg, ds, step = load_model(args.run, args.ckpt, device, args.split, args.data_dir,
                                       attention_version=args.attention_version)
+    had_prior = getattr(model, "prior", None) is not None
+    if args.no_prior and had_prior:
+        model.prior = None
     k, f, dt = cfg["k"], ds.f, ds.stride_fs
     n_atoms = len(ds.types)
     is_ff = cfg.get("kind") == "ff"
@@ -212,10 +219,14 @@ def main(argv=None):
                 sampling_steps=args.sampling_steps,
                 precision=args.precision,
                 neighbor="verlet",
+                compile=args.compile,
                 precompute_sh_cg=True,
                 sliding_spatial_cache=True,
             )
             eff_precision = predictor.effective_precision
+        active_model = getattr(predictor, "model", model) if predictor is not None else model
+        if getattr(active_model, "prior", None) is not None:
+            active_model.prior.reset_stats()
         if args.rotation_filter:
             predictor = RandomRotationPredictor(model, predictor=predictor)
         if getattr(model, "head_type", None) == "genfunc":
@@ -235,13 +246,24 @@ def main(argv=None):
         else os.path.join(args.run, args.ckpt)
     )
     ckpt_sha256 = hashlib.sha256(open(ckpt_file, "rb").read()).hexdigest() if os.path.isfile(ckpt_file) else None
+    data_sha256 = dataset_file_sha256(cfg["data_dir"], split=args.split, data_cfg=data_cfg)
+    prior_mod = None if is_ff else getattr(active_model, "prior", None)
+    if prior_mod is not None:
+        repulsion_prior_info = prior_mod.stats()
+    else:
+        repulsion_prior_info = {"enabled": False}
+        if args.no_prior and had_prior:
+            repulsion_prior_info["disabled_by_cli"] = True
+    init_from = (cfg.get("train") or {}).get("init_from")
     m = {"run": args.run, "checkpoint": args.ckpt, "checkpoint_sha256": ckpt_sha256,
          "attention_version": getattr(model, "attention_version", None),
-         "data_dir": cfg["data_dir"], "split": args.split, "train_step": int(step),
+         "data_dir": cfg["data_dir"], "data_sha256": data_sha256, "split": args.split,
+         "train_step": int(step), "init_from": init_from,
          "head": "forcefield+verlet" if is_ff else model.head_type, "target": "-" if is_ff else model.target,
          "stride_fs": dt, "steps": args.steps, "sampling_steps": int(args.sampling_steps),
          "requested_precision": args.precision, "effective_precision": eff_precision,
-         "fast_rollout": bool(use_fast),
+         "fast_rollout": bool(use_fast), "compiled": bool(args.compile and use_fast),
+         "repulsion_prior": repulsion_prior_info,
          "n_rollouts": n_roll,
          "seeds_per_start": seeds, "thermostat_tau_fs": args.thermostat_tau_fs,
          "thermostat_target_K": t_target, "thermostat_target_source": t_target_source, "T_ground_truth_K": t_gt,

@@ -1,6 +1,7 @@
 """Rebuild RESULTS.md from results/*/ground_truth/metrics.json and results/*/*/eval*/metrics.json.
 
     python scripts/make_results.py
+    python scripts/make_results.py --check   # exit 1 with unified diff if RESULTS.md is stale
 
 When <dir>_r109/metrics.json (written by scripts/rescore_r109.py) exists next to <dir>/metrics.json, the
 re-scored metrics replace the old row under the old row label, and a list under the table shows each
@@ -8,6 +9,7 @@ verdict change.
 """
 
 import argparse
+import difflib
 import glob
 import json
 import os
@@ -101,6 +103,45 @@ def gt_drift_suffix(m, system, gt_drifts):
     return f" (gt {fmt(gt_d)} from {gt_dir}, not this set)"
 
 
+def format_crash_reasons(st):
+    """Compact summary of nonzero crash reasons, e.g. '3 frozen' or '2 overlap, 1 frozen' (issue #140)."""
+    reasons = st.get("crash_reasons")
+    if not isinstance(reasons, dict):
+        return ""
+    return ", ".join(f"{int(v)} {k}" for k, v in reasons.items() if v)
+
+
+def not_crashed_cell(m):
+    """'<ok>/<total>' plus crash reasons in parentheses when crashed > 0 and reasons are recorded."""
+    st = m["stability"]
+    crashed = int(st.get("crashed", 0))
+    n_roll = int(m["n_rollouts"])
+    base = f"{n_roll - crashed}/{n_roll}"
+    if crashed > 0:
+        r_str = format_crash_reasons(st)
+        if r_str:
+            return f"{base} ({r_str})"
+    return base
+
+
+def prior_cell(m, cfg=None):
+    """Inference-time repulsion prior status for a row (issue #135)."""
+    rp = m.get("repulsion_prior")
+    if isinstance(rp, dict):
+        if rp.get("enabled"):
+            calls = int(rp.get("calls", 0) or 0)
+            if calls > 0:
+                active = int(rp.get("active_calls", 0) or 0)
+                pct = 100.0 * active / calls
+                return f"on ({active}/{calls}, {pct:.1f}%)"
+            return "on"
+        return "off (cli)" if rp.get("disabled_by_cli") else "off"
+    cfg_rp = (cfg or {}).get("model", {}).get("repulsion_prior")
+    if isinstance(cfg_rp, dict) and cfg_rp.get("enabled", True):
+        return "on (cfg)"
+    return "off"
+
+
 def overlap_cell(st):
     """Overlap crash threshold used by the row and the closest pair seen over all rollouts (issue #109)."""
     thr = st.get("min_dist_A")
@@ -137,12 +178,20 @@ def rescore_note(name, old, new):
     ok_old = n_old - old["stability"].get("crashed", 0)
     ok_new = n_new - new["stability"].get("crashed", 0)
     if (ok_old, n_old) != (ok_new, n_new):
-        note += f"; not crashed {ok_old}/{n_old} -> {ok_new}/{n_new}"
+        r_str = format_crash_reasons(new["stability"])
+        suffix = f" ({r_str})" if r_str else ""
+        note += f"; not crashed {ok_old}/{n_old} -> {ok_new}/{n_new}{suffix}"
     thr = new["stability"].get("min_dist_A")
     if thr is not None:
         note += f"; overlap threshold {thr:.2f} Å"
     dmin = _min_pair_distance(new["stability"])
     note += f"; min pair distance {fmt(dmin, '.2f') + ' Å' if dmin is not None else '–'}"
+    old_dir, new_dir = old.get("data_dir"), new.get("data_dir")
+    old_sha, new_sha = old.get("data_sha256"), new.get("data_sha256")
+    if old_dir and new_dir and old_dir != new_dir:
+        note += f"; dataset changed ({old_dir} -> {new_dir}, not like-for-like)"
+    elif isinstance(old_sha, dict) and isinstance(new_sha, dict) and old_sha and new_sha and old_sha != new_sha:
+        note += "; reference data sha256 differs (not like-for-like)"
     return note
 
 
@@ -172,14 +221,17 @@ def eval_rows(rescore_suffix="_r109", stats=None):
         if parts[3].startswith("eval_mol") or ("bonds" in m and "rdf" not in m):
             continue  # vacuum molecule evaluations are rendered in molecule_eval_rows()
         system = parts[1]
-        name = f"{parts[1]}/{parts[2]}" + ("" if parts[3] == "eval" else f" ({parts[3]})") + f", step {m.get('train_step', '?')}"
+        cfg_path = os.path.join(*parts[:3], "config.yaml")
+        cfg = _read_yaml(cfg_path) if os.path.exists(cfg_path) else {}
+        init_from = m.get("init_from") or (cfg.get("train") or {}).get("init_from")
+        step_val = m.get("train_step", "?")
+        step_label = "step 0 (init snapshot)" if (step_val == 0 and init_from) else f"step {step_val}"
+        name = f"{parts[1]}/{parts[2]}" + ("" if parts[3] == "eval" else f" ({parts[3]})") + f", {step_label}"
         st = m["stability"]
         if old is not None:
             rescored.append(rescore_note(name, old, m))
         if st.get("min_dist_A") is None:
             fixed_overlap += 1
-        cfg_path = os.path.join(*parts[:3], "config.yaml")
-        cfg = _read_yaml(cfg_path) if os.path.exists(cfg_path) else {}
         target = cfg.get("model", {}).get("target", m.get("target", "?"))
         seed = cfg.get("seed", "?")
         dev = str(m.get("speed", {}).get("device", ""))
@@ -198,9 +250,9 @@ def eval_rows(rescore_suffix="_r109", stats=None):
             du_str = "not measured"
             dk_str = "not measured"
         rows.append(
-            f"| {name} | {m['head']} | {target} | {seed} | {m['stride_fs']:.0f} | {rollout_label} | "
+            f"| {name} | {m['head']} | {target} | {prior_cell(m, cfg)} | {seed} | {m['stride_fs']:.0f} | {rollout_label} | "
             f"{ground_truth_label(m, system)} | "
-            f"{m['n_rollouts'] - st['crashed']}/{m['n_rollouts']} | {overlap_cell(st)} | "
+            f"{not_crashed_cell(m)} | {overlap_cell(st)} | "
             f"{fmt(t_m, '.1f')} / {m['T_ground_truth_K']:.1f} ({fmt(t_err, '+.1%')}) | "
             f"{h_drift_str} | {du_str} | {dk_str} | "
             f"{fmt(m.get('rdf', {}).get('peak_pos_err_A'))} | {fmt(m.get('rdf', {}).get('peak_height_rel_err'))} | "
@@ -300,6 +352,11 @@ def electrolyte_eval_rows():
     return rows
 
 
+def has_stability_figure_inputs():
+    return bool(sorted(glob.glob("results/argon/B_S3a_seed*/log.jsonl"))
+                and os.path.exists("results/argon/ground_truth/metrics.json"))
+
+
 def stability_figure(path="results/argon/stability_vs_step.png"):
     """Validation rollouts (1000 steps, every 2000 training steps) of the flow-head residual runs, one line per seed.
 
@@ -347,13 +404,10 @@ def stability_figure(path="results/argon/stability_vs_step.png"):
     return path
 
 
-def main(argv=()):
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--rescore_suffix", default="_r109",
-                    help="directory suffix of re-scored evaluations that replace their base row ('' disables)")
-    args = ap.parse_args(argv)
+def render_results(rescore_suffix="_r109", include_stability_figure=None):
+    """Render RESULTS.md text in memory without touching disk. Returns (markdown_text, n_eval_rows)."""
     stats = {}
-    rows = eval_rows(args.rescore_suffix, stats)
+    rows = eval_rows(rescore_suffix, stats)
     lines = ["# Results", "",
              "Generated by `python scripts/make_results.py` from the `metrics.json` files under `results/`.",
              "Rollouts replace the integrator completely (no OpenMM). \"Model only\" means no thermostat and no energy rescaling.",
@@ -363,6 +417,11 @@ def main(argv=()):
     lines += ground_truth_rows()
     lines += ["", "## Model rollouts", "",
               "Errors are relative unless marked Å; the temperature column shows the signed error. "
+              "`Prior` indicates whether the inference-time short-range repulsion prior (`RepulsionPrior`) was enabled "
+              "(`on (cfg)` marks runs evaluated before activation counts were written to `metrics.json`). "
+              "`(init snapshot)` marks a fine-tune run evaluated at `train_step 0` (its `init_from` starting weights, "
+              "because fine-tuning did not improve the selection score). "
+              "`Not crashed` lists crash reasons in parentheses when crashes occur and reasons are stored. "
               "`H drift` reports total-energy drift (`U_ref + K`, in `kJ/mol/ns/dof`) evaluated under the reference "
               "Lennard-Jones force field next to the OpenMM NVE ground-truth drift, and `ΔU/atom`, `ΔK/atom` (in `kJ/mol`) "
               "report second-half potential and kinetic energy offsets per atom relative to ground truth (`not measured` "
@@ -376,9 +435,9 @@ def main(argv=()):
               "set says so. `Overlap rule` is the overlap crash threshold of the row"
               + (" (rows without a stored value used the old fixed 0.5 Å)" if stats["fixed_overlap"] else "")
               + " and the closest pair seen in any rollout.", "",
-              "| Run | Head | Target | Seed | Stride (fs) | Rollouts × steps | Ground truth | Not crashed | Overlap rule | T model / truth (K) | H drift (kJ/mol/ns/dof) | ΔU/atom (kJ/mol) | ΔK/atom (kJ/mol) | RDF peak pos (Å) | RDF peak height | VACF zero | D | v0 |",
-              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
-    lines += rows if rows else ["| (no evaluated models yet) |" + " |" * 17]
+              "| Run | Head | Target | Prior | Seed | Stride (fs) | Rollouts × steps | Ground truth | Not crashed | Overlap rule | T model / truth (K) | H drift (kJ/mol/ns/dof) | ΔU/atom (kJ/mol) | ΔK/atom (kJ/mol) | RDF peak pos (Å) | RDF peak height | VACF zero | D | v0 |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    lines += rows if rows else ["| (no evaluated models yet) |" + " |" * 18]
     if stats["rescored"]:
         lines += ["", "Re-scored under #109 (system-aware overlap rule; the re-scored metrics replace the old row "
                       "above; old verdict -> new verdict):", "", *stats["rescored"]]
@@ -425,20 +484,52 @@ def main(argv=()):
         "- **Reference-Hamiltonian energy (`energy` block):** Direct 50 fs predictors do not integrate a conservative Hamiltonian; "
         "`H_drift_kJ_mol_ns_dof_mean` measures linear drift of `H = U_ref(x) + K(v)` per ns per degree of freedom on surviving "
         "rollouts, while `U_model_minus_gt_per_atom` and `K_model_minus_gt_per_atom` show whether steady-state energy errors "
-        "arise from steric configurational offset (`ΔU`) or thermal offset (`ΔK`). Note: seed 3 and seed 4 `best.pt` weights "
-        "are not tracked in git, so their `15 × 10000` energy drift rows remain `not measured` pending GPU re-evaluation.",
+        "arise from steric configurational offset (`ΔU`) or thermal offset (`ΔK`). Note: `B_S3a_seed3` and `B_S3a_seed4` now "
+        "report measured energy drift from their `#109` re-evaluations, while `B_S3a_seed5` remains `not measured` pending its "
+        "GPU re-evaluation (#128).",
     ]
-    fig = stability_figure()
-    if fig:
+    show_fig = has_stability_figure_inputs() if include_stability_figure is None else bool(include_stability_figure)
+    if show_fig:
         lines += ["", "## Stability by training step", "",
                   "![Validation rollouts by training step](results/argon/stability_vs_step.png)", "",
                   "Each line is one training seed (flow head, residual targets, default `best.pt` selection). Rollouts are 1000 steps on validation "
                   "trajectories, evaluated every 2000 training steps; the grey band is ±5% of the ground-truth temperature. "
                   "Dots are the checkpoints that were tested with 10⁴-step rollouts (dot height = test temperature / truth); an x marks a checkpoint whose 10⁴-step test rollouts all crashed."]
-    with open("RESULTS.md", "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
-    print(f"RESULTS.md: {len(rows)} evaluated runs")
+    return "\n".join(lines) + "\n", len(rows)
+
+
+def main(argv=()):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--rescore_suffix", default="_r109",
+                    help="directory suffix of re-scored evaluations that replace their base row ('' disables)")
+    ap.add_argument("--check", action="store_true",
+                    help="check that RESULTS.md matches generator output without writing files")
+    ap.add_argument("--no_fig", action="store_true",
+                    help="do not regenerate results/argon/stability_vs_step.png")
+    args = ap.parse_args(argv)
+    if args.check:
+        expected, _ = render_results(args.rescore_suffix)
+        actual = Path("RESULTS.md").read_text(encoding="utf-8") if os.path.exists("RESULTS.md") else ""
+        if actual != expected:
+            diff = difflib.unified_diff(
+                actual.splitlines(keepends=True),
+                expected.splitlines(keepends=True),
+                fromfile="RESULTS.md (committed)",
+                tofile="RESULTS.md (generated)",
+            )
+            sys.stderr.writelines(diff)
+            return 1
+        print("RESULTS.md is up to date")
+        return 0
+    fig = None if args.no_fig else stability_figure()
+    text, n_rows = render_results(args.rescore_suffix, include_stability_figure=(bool(fig) if not args.no_fig else None))
+    tmp_path = "RESULTS.md.tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp_path, "RESULTS.md")
+    print(f"RESULTS.md: {n_rows} evaluated runs")
+    return 0
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    raise SystemExit(main(sys.argv[1:]))

@@ -1,4 +1,6 @@
-# Reconstructed CPU-reduced dataset; not the missing original production config.
+# Small CPU-reduced dataset (not the production config; see configs/data/argon_prod.yaml).
+# Note (#139): commit b027c182 changed production_ps from 20.0 (4000 frames, used for the
+# Oct 29, 2026 cpu_reduced hashes in results/argon/cpu_reduced/data_sha256.json) to 60.0.
 # build_argon defaults: 256 Ar, density 1.374 g/cm^3, LJ sigma 0.3405 nm,
 # epsilon 0.996 kJ/mol, switch 0.80 nm, cutoff 0.85 nm.
 # dt_fs = released stride_fs / stride_steps = 50 / 10.

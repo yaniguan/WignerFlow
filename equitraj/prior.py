@@ -160,6 +160,34 @@ class RepulsionPrior(nn.Module):
         if excluded_pairs is not None:
             excluded_pairs = torch.as_tensor(excluded_pairs)
         self.register_buffer("excluded_pairs", excluded_pairs, persistent=False)
+        self.reset_stats()
+
+    def reset_stats(self):
+        """Reset rollout activation counters (plain Python ints; not part of state_dict)."""
+        self._calls = 0
+        self._active_calls = 0
+        self._active_pairs = 0
+        self._active_systems = 0
+
+    def stats(self):
+        """Summary of prior configuration and observed activations since reset_stats()."""
+        r0 = self.r0().detach()
+        pos_r0 = r0[r0 > 0]
+        return {
+            "enabled": True,
+            "strength": self.strength,
+            "rmin_scale": self.rmin_scale,
+            "width": self.width,
+            "n_iter": self.n_iter,
+            "damp_velocity": self.damp_velocity,
+            "percentile": self.percentile,
+            "r0_min_A": float(pos_r0.min().item()) if pos_r0.numel() > 0 else 0.0,
+            "calls": int(self._calls),
+            "active_calls": int(self._active_calls),
+            "active_pairs": int(self._active_pairs),
+            "active_systems": int(self._active_systems),
+            "active_frac": float(self._active_calls / self._calls) if self._calls > 0 else 0.0,
+        }
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs):
         # checkpoints trained without the prior have no r_min: keep the current value (set it afterwards)
@@ -170,12 +198,13 @@ class RepulsionPrior(nn.Module):
     def r0(self):
         return self.rmin * self.rmin_scale
 
-    def correction(self, pos, box, types, masses):
-        """Displacement (B, N, 3) that pushes overlapping pairs of `pos` apart; zero mass-weighted sum."""
+    def _correction_with_stats(self, pos, box, types, masses):
+        """Displacement (B, N, 3) pushing overlapping pairs apart, plus (n_pairs, bi) for stats."""
         r0 = self.r0()
         bi, i, j, vec = close_pairs(pos, box, types, r0, self.excluded_pairs)
-        if bi.numel() == 0:
-            return torch.zeros_like(pos)
+        n_pairs = int(bi.numel())
+        if n_pairs == 0:
+            return torch.zeros_like(pos), 0, bi
         r = _length(vec)
         o = (r0.to(r.dtype)[types[i], types[j]] - r).clamp_min(0)
         push = self.strength * (o if self.width <= 0 else o * o / (o + self.width))
@@ -187,7 +216,12 @@ class RepulsionPrior(nn.Module):
         inc_j = (-(push * mi / (mi + mj))[:, None] * unit).to(flat.dtype)
         flat = flat.index_add(0, bi * n + i, inc_i)
         flat = flat.index_add(0, bi * n + j, inc_j)
-        return flat.view_as(pos)
+        return flat.view_as(pos), n_pairs, bi
+
+    def correction(self, pos, box, types, masses):
+        """Displacement (B, N, 3) that pushes overlapping pairs of `pos` apart; zero mass-weighted sum."""
+        corr, _, _ = self._correction_with_stats(pos, box, types, masses)
+        return corr
 
     def damp(self, pos, vel, box, types, masses):
         """Remove the fraction damp_velocity of the approaching relative velocity of overlapping pairs."""
@@ -208,8 +242,21 @@ class RepulsionPrior(nn.Module):
     def forward(self, pos_last, dx, vel, types, box, masses):
         """pos_last, dx, vel: (B, N, 3). Returns the corrected (dx, vel)."""
         corr = torch.zeros_like(dx)
+        total_pairs = 0
+        active_sys = None
         for _ in range(self.n_iter):
-            corr = corr + self.correction(pos_last + dx + corr, box, types, masses)
+            step_corr, n_pairs, bi = self._correction_with_stats(pos_last + dx + corr, box, types, masses)
+            corr = corr + step_corr
+            if n_pairs > 0:
+                total_pairs += n_pairs
+                if active_sys is None:
+                    active_sys = torch.zeros(dx.shape[0], dtype=torch.bool, device=dx.device)
+                active_sys[bi] = True
+        self._calls += 1
+        if total_pairs > 0:
+            self._active_calls += 1
+            self._active_pairs += total_pairs
+            self._active_systems += int(active_sys.sum().item())
         dx = dx + corr
         if self.damp_velocity > 0:
             vel = self.damp(pos_last + dx, vel, box, types, masses)

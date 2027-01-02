@@ -1,0 +1,21 @@
+# Production argon dataset recorded in headline evaluation metrics
+# (e.g. results/argon/B_S3a_seed1/eval_step10000_gpu_energy/metrics.json,
+# results/argon/B_S3a_stable_ft/eval/metrics.json, and distill_*/eval/metrics.json).
+system: argon
+temperature_K: 94.4
+dt_fs: 5.0
+save_every: 1
+force_every: 10
+friction_per_ps: 1.0
+constraint_tol: 1.0e-08
+equil_ps: 200
+production_ps: 500
+platform: CPU
+precision: mixed
+n_traj: 10
+seed0: 1000
+split:
+  train: [0, 1, 2, 3, 4, 5, 6]
+  val: [7]
+  test: [8, 9]
+out_dir: data/argon

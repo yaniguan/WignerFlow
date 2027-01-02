@@ -15,6 +15,10 @@ sbatch --partition=pi_shared24 slurm/<script>.sbatch
 # Optional: pass CKPT_MAP=configs/rescore_r109_ckpts.yaml for host-specific checkpoint paths
 sbatch slurm/rescore_r109.sbatch
 
+# Multi-GPU / multi-row-per-GPU direct runner with incremental partial table (issue #138):
+python scripts/rescore_r109.py --skip_existing --device cuda \
+  --gpus 0,1 --workers 2 --status_table results/argon/RESCORE_R109_VERDICT_TABLE.md --update_results
+
 # After completion, regenerate RESULTS.md and seed summary:
 python scripts/make_results.py
 python scripts/summarize_seeds.py
@@ -48,4 +52,9 @@ sbatch slurm/profile_genfunc_vs_k1.sbatch
 
 # 3. Train & evaluate B_genfunc and B_S3a_k1 (15 identical starts) + trained symplecticity check
 sbatch slurm/train_eval_genfunc_k1.sbatch
+```
+
+## Issue #135: Multi-seed h100_v1 (3 seeds) & matched-recipe TrajCast (15 rollouts, prior on/off)
+```bash
+sbatch slurm/eval_h100_v1_vs_trajcast.sbatch
 ```

@@ -1,12 +1,54 @@
 """Shared checkpoint loading and evaluation helpers."""
+import hashlib
 import os
 import numpy as np
 import torch
+import yaml
 from equitraj.dataset import TrajWindows
 from equitraj.forcefield import EquiFF
 from equitraj.layers import resolve_attention_version
 from equitraj.model import make_model
 from equitraj.pair_masks import exclusions_from_bonds
+
+
+def file_sha256(path):
+    """Stream SHA-256 hex digest of a file."""
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def dataset_file_sha256(data_dir, split=None, data_cfg=None):
+    """SHA-256 hashes of config.yaml and trajectory files for a data directory (issue #139).
+
+    When `split` and `data_cfg["split"]` are provided, hashes only the trajectory indices in that
+    split; otherwise hashes all `traj_*.h5` files in `data_dir`. Keys are relative basenames.
+    """
+    if not data_dir or not os.path.isdir(data_dir):
+        return {}
+    out = {}
+    cfg_path = os.path.join(data_dir, "config.yaml")
+    if os.path.isfile(cfg_path):
+        out["config.yaml"] = file_sha256(cfg_path)
+        if data_cfg is None:
+            with open(cfg_path, encoding="utf-8") as fh:
+                data_cfg = yaml.safe_load(fh) or {}
+    indices = None
+    if split is not None and isinstance(data_cfg, dict):
+        split_map = data_cfg.get("split")
+        if isinstance(split_map, dict) and split in split_map:
+            indices = list(split_map[split])
+    if indices is not None:
+        names = [f"traj_{int(i):03d}.h5" for i in sorted(indices)]
+    else:
+        names = sorted(f for f in os.listdir(data_dir) if f.startswith("traj_") and f.endswith(".h5"))
+    for name in names:
+        p = os.path.join(data_dir, name)
+        if os.path.isfile(p):
+            out[name] = file_sha256(p)
+    return out
 
 
 def first_zero(t, c):
